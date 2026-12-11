@@ -1,0 +1,17 @@
+{
+	"Profile":
+	{
+		"EULA_Accepted": "true",
+		"FurthestUnlockedChapter": "/Game/Maps/Shed/Awakening/Awakening_BP##Awakening_Start",
+		"LastSaveProgressPoint": "/Game/Maps/Shed/Awakening/Awakening_BP##Awakening_FirstGameplay",
+		"LastSaveChapter": "/Game/Maps/Shed/Awakening/Awakening_BP##Awakening_Start"
+	},
+	"CloudSettings":
+	{
+		"Subtitles": "On"
+	},
+	"LocalSettings":
+	{
+		"AudioChannelSetup": "Surround"
+	}
+}

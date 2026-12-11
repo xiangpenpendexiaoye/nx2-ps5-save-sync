@@ -1,0 +1,16 @@
+* text=auto
+
+# Shell scripts must keep LF so they run under WSL/Linux
+*.sh text eol=lf
+*.py text eol=lf
+*.ps1 text eol=crlf
+*.c text eol=lf
+*.h text eol=lf
+*.md text eol=lf
+Makefile text eol=lf
+LICENSE text eol=lf
+
+# Artwork
+*.jpg binary
+*.jpeg binary
+*.png binary

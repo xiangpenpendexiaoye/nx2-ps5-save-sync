@@ -1,0 +1,18 @@
+# build output
+app/build/
+app/*.nro
+app/*.nacp
+app/*.elf
+
+# local test artefacts
+.mock-saves/
+tests/*.out
+__pycache__/
+
+# third-party reference trees (kept outside this repository)
+*-main/
+_references/
+
+# local scratch
+*.log
+*.tmp
