@@ -76,15 +76,41 @@ README 的 PS5↔PC 迁移表还给出最后一步：PS5 存档需要把 `_Regio
 但在已解压的 exefs 里以小端 64 位字面量**未搜到**（可能是 movz/movk 指令立即数，
 或来自 pak 内配置）。`appid 3357650`、`regionhash 3208943443` 倒是能在 `main` 里找到。
 
-## 9. 下一步（真正可执行的路线）
+## 9. 反汇编调查：NS2 版并不是 Mandarin（决定性结论）
 
-1. 用 `objdump` 反汇编 `main`，搜索 `0x3F90D767F13ABE2E` / `0x7DA24A9E1479F3D7`
-   对应的 **movz/movk 立即数序列**，或搜索 `Mandarin`/`SplitMix` 相关字符串定位初始化函数，
-   找出 NS2 版种子；
-2. 或直接运行 `ree-save-editor` 的 GUI/CLI 对 NS2 样本做 **Brute Force SteamID**
-   （它支持自定义 base/count；换成 NS2 的种子后即可命中）；
-3. 拿到参数后用 `mandarin.decrypt` 的流程解出明文，与 PS5 明文样本比较布局，
-   再实现 `encrypt` 写回 —— 这一步完成后 PRAGMATA 才可能真正同步。
+按第 9 节路线用 `aarch64-none-elf-objdump` 反汇编了 `main` 的前 8 MB text 段
+（`tools/_dis.sh`、`find_splitmix_code2.py`、`check_mandarin_constants.py`、
+`characterise_ns2_cipher.py`），结果：
 
-**给本项目 README 的结论修正**：PRAGMATA 不能同步的直接原因是
-"NS2 侧是 Mandarin 加密容器，且 NS2 版的加密参数尚未确定"，而不是"加密永远无法解开"。
+| 检查 | 结果 |
+| --- | --- |
+| ElGamal P / Q / R（各 32 字节，大小端） | **全部不存在** |
+| RSA 模数 n（0x80 字节） | **不存在** |
+| SplitMix64 `ADD` / `MUL1` / `MUL2` 作为 64 位字面量 | **不存在** |
+| 三个常量的 movz/movk 立即数（忽略 Rd） | 只有 `ADD` 高 16 位 `0x9e37` 有 5 处，但反汇编证实那些是 **murmur3 混合常量**（`0xc2b2ae3d27d4eb4f` 等），不是 SplitMix64 |
+| `Mandarin` / `SplitMix` 字符串 | 无 |
+| Blowfish P-array | 无（exefs 里的 `bfEncrypt` / `SaveEncryptionKeyBlowFish` 只是 IL2CPP 元数据字符串） |
+| ARM64 AES 指令 | `aese`×3、`aesd`×2、`aesmc`×2，另有 1 份 AES S-box（通用加密库，非 Mandarin 规模） |
+
+**结论修正**：`DSSS` + version 2 + `flags=0x10` + 尾部 `decrypted_len` + murmur3 全文件哈希，
+是 **RE Engine DSSS v2 容器的通用格式**；`ree-save-editor` 里的 Mandarin 只是
+PC/PS5 版对 `flags=0x10` 的一种实现。NS2 版 `main` 里没有 Mandarin 的任何常量，
+说明它用的是**另一套加密**（很可能是 Nintendo 平台定制的方案，代码/常量在 pak 或
+其它模块里），因此对 NS2 样本套用 `mandarin.decrypt` 从根上就不成立 ——
+这解释了第 8 节所有穷举都失败、以及预测长度与实测不符。
+
+所以本项目 README 的表述应回到：**"NS2 端是加密的 DSSS 容器，无法与 PS5 明文互转"**，
+但理由要写得更准确：**不是"Mandarin 参数未知"，而是 NS2 版使用与 PC/PS5 不同的加密实现，
+且该实现的算法/密钥尚未定位**。`docs/pragmata-re-engine-saves.md` 里
+"flags=0x10 = 加密、熵 8.0" 的观测结论仍然正确。
+
+## 10. 若要继续（成本很高，不建议在本项目内做）
+
+1. 用完整反汇编（不只前 8 MB）+ 交叉引用定位 `DSSS` 容器写入函数，追踪
+   `flags=0x10` 分支调用的加密例程，识别算法与密钥来源；
+2. 检查 pak 内是否有加密配置/常量表（`re_chunk_000.pak` 的 AKPK 文件表本身也需要密钥）；
+3. 定位后再评估能否在 NRO 里复刻。
+
+在此之前，PRAGMATA 及同类 RE Engine 游戏仍维持**写入前识别并拒绝**的行为，
+避免像早期版本那样覆盖掉存档里的设置/进度。
+
