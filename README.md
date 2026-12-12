@@ -306,4 +306,4 @@ PRAGMATA、生化危机 9 / RE Requiem 这类游戏在 Switch 2 上把存档放�
 完整取证、容器结构、后续要解决的问题记录在
 [`docs/pragmata-re-engine-saves.md`](docs/pragmata-re-engine-saves.md)、
 [`docs/mandarin-encryption-findings.md`](docs/mandarin-encryption-findings.md) 与
-[`docs/re9-save-check.md`](docs/re9-save-check.md)。
+[`docs/re9-save-check.md`](docs/re9-save-check.md)。第三方工具 MandarinJuice 与 ree-save-editor 均实测无法解析 NS2 存档（见 [`docs/mandarinjuice-test.md`](docs/mandarinjuice-test.md)）。

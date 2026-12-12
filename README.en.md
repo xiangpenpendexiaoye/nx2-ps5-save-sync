@@ -354,4 +354,4 @@ converted; the app detects and refuses this case before writing instead of repor
 false success. The full investigation, container structure, and open problems are in
 [`docs/pragmata-re-engine-saves.md`](docs/pragmata-re-engine-saves.md),
 [`docs/mandarin-encryption-findings.md`](docs/mandarin-encryption-findings.md) and
-[`docs/re9-save-check.md`](docs/re9-save-check.md).
+[`docs/re9-save-check.md`](docs/re9-save-check.md). Third-party tools MandarinJuice and ree-save-editor were both tested and cannot parse the NS2 saves (see [`docs/mandarinjuice-test.md`](docs/mandarinjuice-test.md)).
