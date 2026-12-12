@@ -345,9 +345,13 @@ above to `profiles.json`.
 
 ## 12. Known unsupported: RE Engine (`DSSS`) saves
 
-Games like PRAGMATA store the Switch 2 save in a `DSSS` container with an **encrypted
-payload** (`flags=0x10`, entropy 8.0), while the PS5 uses the same container in
-**plaintext** (`flags=0x0`, entropy ≈ 5). Without the game's key they cannot be
+Games like PRAGMATA and Resident Evil Requiem (RE9) store the Switch 2 save in a
+`DSSS` container with an **encrypted payload** (`flags=0x10`, entropy 8.0), while
+the PS5 uses the same container in **plaintext** (`flags=0x0`, entropy ≈ 5). This
+is a **generic RE Engine encryption layer on Switch 2**, reproduced on two different
+games' real saves, not a game-specific quirk. Without the game's key they cannot be
 converted; the app detects and refuses this case before writing instead of reporting a
 false success. The full investigation, container structure, and open problems are in
-[`docs/pragmata-re-engine-saves.md`](docs/pragmata-re-engine-saves.md).
+[`docs/pragmata-re-engine-saves.md`](docs/pragmata-re-engine-saves.md),
+[`docs/mandarin-encryption-findings.md`](docs/mandarin-encryption-findings.md) and
+[`docs/re9-save-check.md`](docs/re9-save-check.md).

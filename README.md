@@ -300,7 +300,10 @@ python3 tools/mock_ps5.py --root ./mock-saves --port 8082 \
 
 ## 12. 已知不支持：RE Engine（`DSSS`）存档
 
-PRAGMATA 这类游戏在 Switch 2 上把存档放成 `DSSS` 容器且**负载加密**（`flags=0x10`、熵 8.0），
-而 PS5 侧是同一容器的**明文**（`flags=0x0`、熵≈5）。没有游戏密钥无法互转，
-本工具会在写入前识别并拒绝，不会假装成功。完整取证、容器结构、以及后续要解决的问题
-记录在 [`docs/pragmata-re-engine-saves.md`](docs/pragmata-re-engine-saves.md)。
+PRAGMATA、生化危机 9 / RE Requiem 这类游戏在 Switch 2 上把存档放成 `DSSS` 容器且**负载加密**（`flags=0x10`、熵 8.0），
+而 PS5 侧是同一容器的**明文**（`flags=0x0`、熵≈5）。这是 RE Engine 在 NS2 平台上的**通用加密层**（已在两份不同游戏的
+真机存档上复现），不是某个游戏专属问题。没有游戏密钥无法互转，本工具会在写入前识别并拒绝，不会假装成功。
+完整取证、容器结构、后续要解决的问题记录在
+[`docs/pragmata-re-engine-saves.md`](docs/pragmata-re-engine-saves.md)、
+[`docs/mandarin-encryption-findings.md`](docs/mandarin-encryption-findings.md) 与
+[`docs/re9-save-check.md`](docs/re9-save-check.md)。
