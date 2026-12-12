@@ -114,3 +114,21 @@ PC/PS5 版对 `flags=0x10` 的一种实现。NS2 版 `main` 里没有 Mandarin �
 在此之前，PRAGMATA 及同类 RE Engine 游戏仍维持**写入前识别并拒绝**的行为，
 避免像早期版本那样覆盖掉存档里的设置/进度。
 
+## 11. Title ID 派生假设的验证
+
+NS2 端 PRAGMATA 的 Title ID 是 **`0400C76024710000`**（PS5 侧为 `PPSA01556`）。
+仓库里这个 ID 只出现在文档与调查工具里，代码的内置档案只有剑星
+（`PPSA13198` ⇄ `0400341027e14000`），没有为 PRAGMATA 添加 profile。
+
+`tools/check_titleid_key.py` 测试了"加密 key / seed 由 Title ID 派生"的假设：
+取 `tid_full`、`tid_low32/high32/low16`、`tid_xor`、`tid_byteswap`、各种移位、
+FNV 哈希、PC 版 `appid`/`regionhash`/`ps5_id` 共 15 个 key 候选，
+与 6 个 seed 候选（含 PC 种子）组合，共 **90 组**，全部用两个真机样本的
+8 字节 PRNG mask 做联合判据 → **0 命中**。
+
+另外在 `main` 的 `0x60b196e` 找到 `0400C76024710000` 的小端 64 位字面量，
+但周围 ±4 KB 全是高熵随机数据（压缩/加密内容），不是常量表，不构成线索。
+
+**结论**：NS2 版加密参数不是 Title ID 的简单派生，仍需按第 10 节的路线
+（完整反汇编 + 定位 DSSS 写入函数）才能确定。
+
