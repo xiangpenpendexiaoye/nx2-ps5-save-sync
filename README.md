@@ -315,6 +315,9 @@ python3 tools/mock_ps5.py --root ./mock-saves --port 8082 \
 > 解决，需要单独写转换器；本版本不做。
 > RE Engine（`DSSS` 加密）存档见第 12 节，任何 `converter` 都救不了，程序会拒绝写入。
 
+完整参考（字段全表、分派顺序、占位符实现、以及计划中的规则自动建议工具）：
+[`docs/profile-rules.md`](docs/profile-rules.md)。
+
 ## 10. 已知限制与风险
 
 1. **PS5 侧写入是"就地替换"**：`/api/mount` → `POST /api/upload_file` → `/api/unmount`。
