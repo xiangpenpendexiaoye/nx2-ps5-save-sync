@@ -53,6 +53,7 @@ Tested on a real NS2 + PS5 (Garlic SaveMgr):
 | Game | Save type | Result |
 | --- | --- | --- |
 | **Stellar Blade** (PS5 `PPSA13198` ⇄ NS2 `0400341027e14000`) | UE4 / GVAS | ✅ **Both directions work**: PS5 → NS2 pull and NS2 → PS5 push succeed, and the game loads the other side's progress. This is the first verified built-in profile |
+| **HITMAN World of Assassination** (PS5 `PPSA16388` ⇄ NS2 `04006CC0223D2000`) | Glacier (`index.save` header + zlib `data.save`), one folder per save | ✅ **Verified**: both sides use the same container, so a `raw` pair copy is enough; one placeholder rule covers 3 saves × 2 files (see [`docs/hitman-woa-save-check.md`](docs/hitman-woa-save-check.md)) |
 | **PRAGMATA** (PS5 `PPSA01556` ⇄ NS2 `0400C76024710000`) | RE Engine / `DSSS` container | ❌ **Cannot be synced because the NS2 side is encrypted**: the NS2 save is an encrypted container (`DSSS` header `flags=0x10`, payload entropy 8.0) while the PS5 save is plaintext in the same container (`flags=0x0`, entropy ≈ 5). Without the game's key a PS5 file cannot be made readable by the NS2; overwriting blindly makes the game discard the file and reset its settings |
 
 The full investigation of PRAGMATA (container structure, entropy, Blowfish clues, why the
@@ -365,11 +366,12 @@ sides**, so a single rule covers every slot:
 | Game | PS5 | NS2 | converter | State |
 |---|---|---|---|---|
 | Stellar Blade | `PPSA13198` | `0400341027e14000` | `gvas` | ✅ verified both directions on hardware |
-| HITMAN World of Assassination | `PPSA16388` | `04006CC0223D2000` | `raw` | ⚠️ **experimental**, not verified save by save |
+| HITMAN World of Assassination | `PPSA16388` | `04006CC0223D2000` | `raw` | ✅ verified on hardware |
 
 Both HITMAN sides use the same container (`index.save` header + zlib `data.save`, Glacier
-engine), so the rule copies the pairs as they are; whether the game accepts them still needs
-a check on hardware — restore from a backup if it does not.
+engine), so the rule copies the pairs as they are. On the NS2 each save is a folder
+(`SystemData/`, `LocalProfile/`, `QuickSave0/`), which one placeholder rule
+(`sdimg_{save}` / `{save}/{file}`) covers for all six files.
 
 To add a game: ① export the save with the Garlic web UI to see `save_name` and the file
 list; ② back up the NS2 save with JKSV or this app to see its file names; ③ decide the

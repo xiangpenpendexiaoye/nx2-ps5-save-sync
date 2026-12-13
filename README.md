@@ -49,6 +49,7 @@ NS2 侧由系统 `fs` 服务负责存档容器，中间的转换与搬运全部�
 | 游戏 | 存档类型 | 结果 |
 | --- | --- | --- |
 | **剑星 / Stellar Blade**（PS5 `PPSA13198` ⇄ NS2 `0400341027e14000`） | UE4 / GVAS | ✅ **双向同步都正常**：PS5 → NS2 拉取、NS2 → PS5 推送均成功，游戏能正常读取对侧进度。这是首个已实测可用的内置档案 |
+| **杀手 暗杀世界 / HITMAN World of Assassination**（PS5 `PPSA16388` ⇄ NS2 `04006CC0223D2000`） | Glacier（`index.save` 头 + zlib `data.save`），每个存档一个子目录 | ✅ **实测通过**：两边容器同构，按 `raw` 成对复制即可；一条占位符规则管 3 个存档 × 2 个文件（取证见 [`docs/hitman-woa-save-check.md`](docs/hitman-woa-save-check.md)） |
 | **PRAGMATA**（PS5 `PPSA01556` ⇄ NS2 `0400C76024710000`） | RE Engine / `DSSS` 容器 | ❌ **由于 NS2 端加密，无法同步**：NS2 侧是加密容器（`DSSS` 头 `flags=0x10`，负载熵 8.0），PS5 侧是同容器的明文（`flags=0x0`，熵≈5）。没有游戏的密钥就无法把 PS5 文件写进去让 NS2 读出来；强行覆盖只会让游戏丢弃该文件并重置设置 |
 
 PRAGMATA 的完整取证（容器结构、熵、Blowfish 线索、为什么密钥暂时拿不到）见
@@ -324,10 +325,11 @@ python3 tools/mock_ps5.py --root ./mock-saves --port 8082 \
 | 游戏 | PS5 | NS2 | converter | 状态 |
 |---|---|---|---|---|
 | 剑星 / Stellar Blade | `PPSA13198` | `0400341027e14000` | `gvas` | ✅ 双向真机验证 |
-| 杀手 暗杀世界 / HITMAN World of Assassination | `PPSA16388` | `04006CC0223D2000` | `raw` | ⚠️ **实验性**，未逐项验证 |
+| 杀手 暗杀世界 / HITMAN World of Assassination | `PPSA16388` | `04006CC0223D2000` | `raw` | ✅ 真机验证 |
 
-HITMAN 两边格式同构（`index.save` 头 + zlib 的 `data.save`，Glacier 引擎），所以先按 `raw`
-原样成对复制；是否被游戏接受还需要真机确认，验证时请用备份恢复兜底。
+HITMAN 两边格式同构（`index.save` 头 + zlib 的 `data.save`，Glacier 引擎），按 `raw` 原样成对复制；
+每个存档在 NS2 侧是一个子目录（`SystemData/`、`LocalProfile/`、`QuickSave0/`），
+用一条占位符规则 `sdimg_{save}` / `{save}/{file}` 就能覆盖全部六个文件。
 
 ### 9.3 新增步骤
 
