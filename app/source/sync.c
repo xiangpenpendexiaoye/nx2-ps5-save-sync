@@ -716,6 +716,39 @@ static void backup_ps5_file(const SyncRequest *request, const char *save_name, c
     }
 }
 
+/* A source with a flat byte distribution and no recognisable container is almost
+ * certainly encrypted by the game itself: a byte copy then hands the other
+ * console something it cannot read. zlib payloads, GVAS and DSSS containers are
+ * excluded explicitly so the usual cases stay quiet. */
+static bool looks_encrypted(const uint8_t *data, size_t size, double *entropy)
+{
+    *entropy = 0.0;
+    if (!data || size < 4096)
+        return false;
+    if (size >= 4 && (memcmp(data, "GVAS", 4) == 0 || memcmp(data, "DSSS", 4) == 0))
+        return false;
+    if (data[0] == 0x78 && (data[1] == 0x01 || data[1] == 0x5e || data[1] == 0x9c ||
+                            data[1] == 0xda))
+        return false; /* zlib stream */
+    if (data[0] == 0x1f && data[1] == 0x8b)
+        return false; /* gzip */
+
+    unsigned counts[256];
+    memset(counts, 0, sizeof(counts));
+    const size_t sample = size < 4096 ? size : 4096;
+    for (size_t i = 0; i < sample; ++i)
+        ++counts[data[i]];
+    double value = 0.0;
+    for (int i = 0; i < 256; ++i) {
+        if (!counts[i])
+            continue;
+        double share = (double)counts[i] / (double)sample;
+        value -= share * (log(share) / log(2.0));
+    }
+    *entropy = value;
+    return value >= 7.5;
+}
+
 /* --------------------------------------------------- detection (pairings) */
 typedef struct {
     char save_name[64];
@@ -1163,6 +1196,10 @@ static int pull_file(const SyncRequest *request, const Ps5SaveList *saves,
         format_head(ps5_data, ps5_size, ps5_head, sizeof(ps5_head));
         app_log("  PS5 %s [%s]", map->ps5_file, ps5_head);
         app_log("  byte copy, no conversion");
+        double entropy = 0.0;
+        if (looks_encrypted(ps5_data, ps5_size, &entropy))
+            app_log("  warning: the PS5 file looks encrypted (entropy %.2f); a byte copy will"
+                    " probably not be readable by the game", entropy);
         free(existing);
         existing = NULL;
         output = copy_bytes(ps5_data, ps5_size, &output_size, error, error_size);
@@ -1266,6 +1303,10 @@ static int push_file(const SyncRequest *request, const Ps5SaveList *saves,
         }
     } else if (converter == PROFILE_CONVERTER_RAW) {
         app_log("  byte copy, no conversion");
+        double entropy = 0.0;
+        if (looks_encrypted(ns2_data, ns2_size, &entropy))
+            app_log("  warning: the Switch 2 file looks encrypted (entropy %.2f); a byte copy"
+                    " will probably not be readable by the game", entropy);
         output = copy_bytes(ns2_data, ns2_size, &output_size, error, error_size);
         if (output)
             converted = 0;

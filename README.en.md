@@ -439,13 +439,17 @@ The mirror image of section 12 also happens: the Switch 2 save is plaintext and 
 **PS5** side is the encrypted one.
 
 - FATAL FRAME II: Crimson Butterfly REMAKE (PS5 `PPSA32802` ⇄ NS2 `04005550254B8000`):
-  the PS5 `APP.BIN` is `8 plaintext bytes + incompressible payload` (entropy 7.998,
-  zlib ratio 1.000, 65536/65536 distinct aligned 16-byte blocks), while the NS2
-  `SAVEDATA.BIN` is a readable `WLCHR`/`WLSYS` container carrying the same 8 bytes;
-- in other words Garlic already removed the console-level encryption, and **the game
-  itself adds another layer on PS5**;
-- `raw` would write ciphertext into the NS2 save and a header splice cannot help either
-  (the whole payload would have to be replaced), so the app refuses before writing here
-  as well.
+  the PS5 `APP.BIN` is `8 plaintext bytes + a fully incompressible payload` (entropy 8.00
+  throughout, zlib ratio 1.000, no repeated aligned 16-byte blocks, no DEFLATE, no container
+  magic), while the NS2 `SAVEDATA.BIN` is the same payload behind a 208-byte header
+  (`WLCHR`/`WLSYS` + the same 8 bytes) - **identical payload length**, holding plaintext
+  structure plus about 8 MB of zero padding;
+- so Garlic already removed the console-level encryption and **the game adds another layer
+  on PS5**. The NS2 padding turns into uniform noise on the PS5 side and the last 131,072
+  aligned blocks are all distinct, so it is neither ECB nor a fixed-IV stream cipher and no
+  keystream can be recovered;
+- both directions therefore need the same algorithm and key (decrypt / encrypt). `raw` would
+  write ciphertext into the NS2 save and a header splice cannot help either (the whole
+  payload would have to be replaced), so the app refuses before writing.
 
 Evidence and options: [`docs/fatal-frame-2-remake-check.md`](docs/fatal-frame-2-remake-check.md).
