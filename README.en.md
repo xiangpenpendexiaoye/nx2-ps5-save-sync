@@ -27,7 +27,7 @@ before every sync**.
 └────────────────────────────┘            └───────────────────────────────┘
 ```
 
-Current version **v0.10.0** (source, not released yet — the latest release is
+Current version **v0.10.1** (source, not released yet — the latest release is
 [v0.9.1](https://github.com/xiangpenpendexiaoye/nx2-ps5-save-sync/releases/tag/v0.9.1)),
 author **香喷喷的小野野**, licensed under [MIT](LICENSE).
 

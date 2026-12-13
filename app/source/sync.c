@@ -943,7 +943,7 @@ static int mapping_detect(const SyncRequest *request, const Ps5SaveList *saves,
         }
         static char names[64][96];
         int count = nx_collect_files(names, 64);
-        app_log("Switch 2 save files:");
+        app_log("Switch 2 save files (%d) of %s:", count, request->target.ns2_title);
         for (int i = 0; i < count; ++i) {
             uint8_t head[24] = {0};
             size_t got = 0;
@@ -1572,11 +1572,11 @@ int sync_run(const SyncRequest *request, SyncResult *result, char *error, size_t
         result->save_created = true;
         char size_text[32];
         util_format_size(size_text, sizeof(size_text), save.size);
-        app_log("created a %s save container", size_text);
+        app_log("created a %s save container for %s", size_text, request->target.ns2_title);
     } else {
         char size_text[32];
         util_format_size(size_text, sizeof(size_text), save.size);
-        app_log("Switch 2 save: %s", size_text);
+        app_log("Switch 2 save %s: %s", request->target.ns2_title, size_text);
     }
 
     if (nx_mount(&save, NX_DEVICE, error, error_size) != 0) {

@@ -16,6 +16,9 @@
 #define APP_SETTINGS_PATH APP_CONFIG_DIR "/settings.json"
 #define APP_PAIRS_PATH APP_CONFIG_DIR "/pairs.json"
 #define APP_LOG_PATH APP_CONFIG_DIR "/ps5savesync.log"
+/* The run before this one. A failure that happened on the console can only be
+ * explained by the trace it left behind, so it survives the next launch. */
+#define APP_PREV_LOG_PATH APP_CONFIG_DIR "/ps5savesync.prev.log"
 
 #define APP_DEFAULT_PORT 8082
 

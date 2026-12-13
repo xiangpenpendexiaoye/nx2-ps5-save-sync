@@ -1407,6 +1407,10 @@ void ui_prepare(AppState *app_state)
     util_mkdir_p(APP_WORK_DIR);
     util_mkdir_p(APP_BACKUP_DIR);
 
+    /* Keep the run before this one. When a sync fails on the console, its own
+     * trace is the only evidence, and the user runs the app again to retry. */
+    remove(APP_PREV_LOG_PATH);
+    rename(APP_LOG_PATH, APP_PREV_LOG_PATH);
     log_file = fopen(APP_LOG_PATH, "wb");
 
     profiles_load(&state->profiles, APP_PROFILE_PATH);
