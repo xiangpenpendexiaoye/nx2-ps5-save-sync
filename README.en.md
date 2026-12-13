@@ -27,7 +27,7 @@ before every sync**.
 └────────────────────────────┘            └───────────────────────────────┘
 ```
 
-Current version **v0.10.1** (source, not released yet — the latest release is
+Current version **v0.10.2** (source, not released yet — the latest release is
 [v0.9.1](https://github.com/xiangpenpendexiaoye/nx2-ps5-save-sync/releases/tag/v0.9.1)),
 author **香喷喷的小野野**, licensed under [MIT](LICENSE).
 
@@ -432,3 +432,20 @@ false success. The full investigation, container structure, and open problems ar
 [`docs/pragmata-re-engine-saves.md`](docs/pragmata-re-engine-saves.md),
 [`docs/mandarin-encryption-findings.md`](docs/mandarin-encryption-findings.md) and
 [`docs/re9-save-check.md`](docs/re9-save-check.md). Third-party tools MandarinJuice and ree-save-editor were both tested and cannot parse the NS2 saves (see [`docs/mandarinjuice-test.md`](docs/mandarinjuice-test.md)).
+
+## 13. Known unsupported: the opaque layer on the other side (FATAL FRAME II)
+
+The mirror image of section 12 also happens: the Switch 2 save is plaintext and the
+**PS5** side is the encrypted one.
+
+- FATAL FRAME II: Crimson Butterfly REMAKE (PS5 `PPSA32802` ⇄ NS2 `04005550254B8000`):
+  the PS5 `APP.BIN` is `8 plaintext bytes + incompressible payload` (entropy 7.998,
+  zlib ratio 1.000, 65536/65536 distinct aligned 16-byte blocks), while the NS2
+  `SAVEDATA.BIN` is a readable `WLCHR`/`WLSYS` container carrying the same 8 bytes;
+- in other words Garlic already removed the console-level encryption, and **the game
+  itself adds another layer on PS5**;
+- `raw` would write ciphertext into the NS2 save and a header splice cannot help either
+  (the whole payload would have to be replaced), so the app refuses before writing here
+  as well.
+
+Evidence and options: [`docs/fatal-frame-2-remake-check.md`](docs/fatal-frame-2-remake-check.md).

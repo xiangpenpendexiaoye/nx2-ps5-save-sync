@@ -1046,7 +1046,20 @@ static int mapping_detect(const SyncRequest *request, const Ps5SaveList *saves,
                     ascii_text[b] = (head[b] >= 32 && head[b] < 127) ? (char)head[b] : '.';
                 }
             }
-            app_log("  %s  head[%d]: %s (%s)", names[i], (int)got, hex_text, ascii_text);
+            /* Size and entropy decide the next question after a mismatch: is the
+             * Switch 2 file plain text (a converter can be written) or opaque
+             * too (only the game's own key would help)? */
+            uint64_t size = 0;
+            nx_file_size(names[i], &size);
+            char size_text[32];
+            util_format_size(size_text, sizeof(size_text), size);
+            bool dsss = false;
+            unsigned flags = 0;
+            int distinct = 0;
+            double entropy = 0.0;
+            nx_encrypted_container(names[i], &dsss, &flags, &distinct, &entropy);
+            app_log("  %s (%s, entropy %.2f) head[%d]: %s (%s)", names[i], size_text, entropy,
+                    (int)got, hex_text, ascii_text);
         }
         set_error(error, error_size,
                   "these two saves have no matching file (add a profile for this game)");

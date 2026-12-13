@@ -9,7 +9,7 @@ BUILD       := build
 SOURCES     := source
 APP_TITLE   := PS5 SaveSync
 APP_AUTHOR  := 香喷喷的小野野
-APP_VERSION := 0.10.1
+APP_VERSION := 0.10.2
 
 ARCH := $(SWITCH2_CPU) -mtp=soft -fPIE
 LD   := $(PREFIX)gcc
@@ -44,6 +44,11 @@ else
 
 .PHONY: all
 all: $(OUTPUT).nro
+
+# APP_VERSION / APP_TITLE / APP_AUTHOR are compiled in, so a change to this
+# Makefile has to rebuild the objects that carry them (a plain `make` used to
+# keep the old version string baked into an unchanged ui.o).
+$(OFILES): $(TOPDIR)/Makefile
 
 $(OUTPUT).nro: $(OUTPUT).elf $(OUTPUT).nacp $(TOPDIR)/icon.jpg
 	@elf2nro $< $@ --nacp=$(OUTPUT).nacp --icon=$(TOPDIR)/icon.jpg

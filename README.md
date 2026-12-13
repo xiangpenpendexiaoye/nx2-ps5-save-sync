@@ -24,7 +24,7 @@ NS2 侧由系统 `fs` 服务负责存档容器，中间的转换与搬运全部�
 └────────────────────────────┘            └───────────────────────────────┘
 ```
 
-当前版本 **v0.10.1**（源码，尚未发布；最新发布版为
+当前版本 **v0.10.2**（源码，尚未发布；最新发布版为
 [v0.9.1](https://github.com/xiangpenpendexiaoye/nx2-ps5-save-sync/releases/tag/v0.9.1)），
 作者 **香喷喷的小野野**，许可 [MIT](LICENSE)。
 
@@ -379,3 +379,17 @@ PRAGMATA、生化危机 9 / RE Requiem 这类游戏在 Switch 2 上把存档放�
 [`docs/pragmata-re-engine-saves.md`](docs/pragmata-re-engine-saves.md)、
 [`docs/mandarin-encryption-findings.md`](docs/mandarin-encryption-findings.md) 与
 [`docs/re9-save-check.md`](docs/re9-save-check.md)。第三方工具 MandarinJuice 与 ree-save-editor 均实测无法解析 NS2 存档（见 [`docs/mandarinjuice-test.md`](docs/mandarinjuice-test.md)）。
+
+## 13. 已知不支持：反向的不透明层（以《零 ～红蝶～ REMAKE》为例）
+
+也会遇到**反过来的情况**：NS2 侧是明文、PS5 侧才是加密的。
+
+- 《零 ～红蝶～ REMAKE》（PS5 `PPSA32802` ⇄ NS2 `04005550254B8000`）：
+  PS5 的 `APP.BIN` 是 `8 字节明文戳 + 不可压缩载荷`（熵 7.998、zlib 比 1.000、
+  65536 个对齐 16 字节块全不重复），而 NS2 的 `SAVEDATA.BIN` 是可读的
+  `WLCHR`/`WLSYS` 容器 + 同一个 8 字节戳；
+- 也就是说 Garlic 已经解掉了主机层加密，**是游戏自己在 PS5 侧又套了一层**；
+- 这种情况下 `raw` 会把密文写进 NS2 存档，换头也没用（要换掉的是整个载荷），
+  所以本工具同样在写入前拒绝。
+
+取证与后续选项见 [`docs/fatal-frame-2-remake-check.md`](docs/fatal-frame-2-remake-check.md)。
