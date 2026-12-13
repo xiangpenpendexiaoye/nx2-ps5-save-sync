@@ -11,6 +11,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
 
 #include "gvas.h"
 #include "json.h"
@@ -20,6 +23,38 @@
 
 static int failures;
 static int checks;
+
+static void mkdir_portable(const char *path)
+{
+    mkdir(path, 0777);
+}
+
+static void write_text(const char *path, const char *text)
+{
+    FILE *file = fopen(path, "wb");
+    if (!file)
+        return;
+    fputs(text, file);
+    fclose(file);
+}
+
+/* Only ever used on the scratch folders this test creates under the build dir. */
+static void remove_tree_for_test(const char *root)
+{
+    static char names[32][96];
+    int count = util_list_files(root, names, 32);
+    char path[160];
+    for (int i = 0; i < count; ++i) {
+        snprintf(path, sizeof(path), "%.32s/%.95s", root, names[i]);
+        remove(path);
+    }
+    static const char *dirs[] = {"SystemData", "QuickSave0"};
+    for (unsigned i = 0; i < sizeof(dirs) / sizeof(dirs[0]); ++i) {
+        snprintf(path, sizeof(path), "%.32s/%s", root, dirs[i]);
+        rmdir(path);
+    }
+    rmdir(root);
+}
 
 static void check(bool condition, const char *what)
 {
@@ -59,6 +94,40 @@ static void test_util(void)
 
     util_dirname("sdmc:/config/ps5savesync/profiles.json", buffer, sizeof(buffer));
     check_text(buffer, "sdmc:/config/ps5savesync", "dirname");
+
+    check_text(util_basename("SystemData/data.save"), "data.save", "basename of a nested path");
+    check_text(util_basename("StellarBladeSave00"), "StellarBladeSave00", "basename of a bare name");
+    check_text(util_basename(""), "", "basename of an empty path");
+}
+
+/* A save that keeps its files in folders (HITMAN) has to be listed, backed up and
+ * restored with that layout intact. */
+static void test_nested_listing(void)
+{
+    printf("nested listing\n");
+    const char *root = "build-test-save";
+    remove_tree_for_test(root);
+    mkdir_portable(root);
+    mkdir_portable("build-test-save/SystemData");
+    mkdir_portable("build-test-save/QuickSave0");
+    write_text("build-test-save/SystemData/index.save", "abc");
+    write_text("build-test-save/SystemData/data.save", "defg");
+    write_text("build-test-save/QuickSave0/data.save", "hijkl");
+
+    static char names[32][96];
+    int count = util_list_files(root, names, 32);
+    check(count == 3, "three nested files found");
+    bool saw_index = false;
+    bool saw_quick = false;
+    for (int i = 0; i < count; ++i) {
+        if (strcmp(names[i], "SystemData/index.save") == 0)
+            saw_index = true;
+        if (strcmp(names[i], "QuickSave0/data.save") == 0)
+            saw_quick = true;
+    }
+    check(saw_index, "relative path keeps the folder");
+    check(saw_quick, "second folder listed");
+    remove_tree_for_test(root);
 }
 
 static void test_json(void)
@@ -190,7 +259,7 @@ static void test_profile(void)
     printf("profile\n");
     ProfileSet set;
     profiles_load(&set, NULL);
-    check(set.count == 1, "built-in profile count");
+    check(set.count == 2, "built-in profile count");
     check(!set.from_file, "built-in marked as such");
 
     const GameProfile *game = profiles_find_by_ps5(&set, "PPSA13198");
@@ -209,6 +278,34 @@ static void test_profile(void)
     }
     check(profiles_find_by_ns2(&set, "0400341027e14000") != NULL, "find by ns2 title");
     check(profiles_find_by_ps5(&set, "PPSA99999") == NULL, "unknown title");
+
+    /* HITMAN: one placeholder rule has to cover every save folder and file. */
+    const GameProfile *hitman = profiles_find_by_ps5(&set, "PPSA16388");
+    check(hitman != NULL, "hitman profile present");
+    if (hitman) {
+        check_text(hitman->ns2_title, "04006CC0223D2000", "hitman ns2 title");
+        check(hitman->file_count == 1, "hitman has one rule");
+        check(hitman->files[0].converter == PROFILE_CONVERTER_RAW, "hitman is a raw copy");
+        check_text(hitman->files[0].ps5_save, "sdimg_{save}", "hitman ps5 save pattern");
+        check_text(hitman->files[0].ns2_file, "{save}/{file}", "hitman ns2 pattern");
+        check(!hitman->files[0].optional, "hitman rule is not optional");
+
+        /* Walk the rule the way the sync engine does: PS5 folder first, then its
+         * file, then the Switch 2 path, with all three sharing the bindings. */
+        PatternBind bind;
+        memset(&bind, 0, sizeof(bind));
+        check(pattern_match_contains("sdimg_{save}", "sdimg_SystemData", &bind), "folder binds");
+        check(bind.count == 1 && strcmp(bind.values[0], "SystemData") == 0, "save = SystemData");
+        check(pattern_match("{file}", "data.save", &bind), "file binds");
+        check(pattern_match("{save}/{file}", "SystemData/data.save", &bind), "ns2 path matches");
+        PatternBind other = bind;
+        check(!pattern_match("{save}/{file}", "LocalProfile/data.save", &other),
+              "another folder is rejected by the same bindings");
+        char expanded[96];
+        check(pattern_expand("sdimg_{save}", &bind, expanded, sizeof(expanded)) == 0 &&
+                  strcmp(expanded, "sdimg_SystemData") == 0,
+              "expanded ps5 save name is searchable again");
+    }
 
     /* The converter word in a profile is data, so it has to survive both ways. */
     check(profile_converter_from_name("gvas") == PROFILE_CONVERTER_GVAS, "parse gvas");
@@ -248,8 +345,8 @@ static void test_profile(void)
     ProfileSet loaded;
     profiles_load(&loaded, path);
     check(loaded.from_file, "profiles read back from file");
-    check(loaded.count == 1, "round-trip count");
-    if (loaded.count == 1)
+    check(loaded.count == 2, "round-trip count");
+    if (loaded.count == 2)
         check_text(loaded.games[0].name_zh, "剑星", "round-trip chinese name");
     remove(path);
 }
@@ -351,6 +448,7 @@ static void test_gvas(const char *ps5_main_path, const char *ns2_main_path,
 int main(int argc, char **argv)
 {
     test_util();
+    test_nested_listing();
     test_json();
     test_pattern();
     test_profile();

@@ -86,25 +86,55 @@
 同时补了两条日志：`Switch 2 save <title id>: <size>`、`Switch 2 save files (<n>) of <title id>:`
 —— 一看就知道 NS2 侧到底是「0 个文件」还是「文件名对不上」。
 
-## 4. 下一步（按顺序）
+## 4. 结论（2026-12-13 补充：已定案）
 
-1. 装新 NRO 再跑一次 HITMAN 同步，然后把 `sdmc:/config/ps5savesync/ps5savesync.log`
-   取出来（或让我 FTP 取）。日志会直接给出 NS2 侧的文件名清单，以及是哪种情况（A/B/C）。
-2. 如果是 A：需要先在 NS2 上真正玩一次并保存，或者由程序用档案把 PS5 那两个文件
-   **写进新建的空容器**（现在写不进去是因为没档案 + 名字未知）。
-3. 如果是 B/C：给 HITMAN 写档案，例如
+用户用 JKSV 导出 NS2 侧存档后真相清楚了 —— **就是上文的情况 C**：
 
-   ```json
-   {"id":"hitman-woa","name_en":"HITMAN World of Assassination","name_zh":"杀手 暗杀世界",
-    "ps5_title":"PPSA16388","ns2_title":"<NS2 标题 ID>",
-    "files":[
-      {"ps5_save":"SystemData","ps5_file":"index.save","ns2_file":"<NS2 文件名>","converter":"raw"},
-      {"ps5_save":"SystemData","ps5_file":"data.save","ns2_file":"<NS2 文件名>","converter":"raw"},
-      {"ps5_save":"QuickSave0","ps5_file":"data.save","ns2_file":"<NS2 文件名>","converter":"raw"}
-    ]}
-   ```
+```
+LocalProfile/index.save    455      QuickSave0/index.save  467475     SystemData/index.save   449
+LocalProfile/data.save     978      QuickSave0/data.save   358217     SystemData/data.save   2077
+```
 
-   若是 C，还要先让 `nx_*` 支持子目录（列目录递归、写文件前 `mkdir` 父目录）。
-4. 转换器选型：HITMAN 的 `data.save` 是 zlib 的 Glacier 对象流。zlib 本身跨平台一致，
-   但 `index.save` 头里可能带平台/账号字段，需要拿到 NS2 的同名文件逐字节比对后才能定
-   「`raw` 直传」还是「换头」。HITMAN 支持跨平台进度（IOI 账号），所以大概率可直传。
+NS2 侧把每个存档放在**子目录**里（`LocalProfile/`、`QuickSave0/`、`SystemData/`），
+而程序当时只列存档根目录，于是看到 **0 个文件** → 映射建不起来 → 报「两个存档没有可匹配的文件」。
+
+顺带确定了 NS2 标题 ID：JKSV 导出的 `.nx_save_meta.bin` 里偏移 5 处的 u64（小端）是
+`0x04006CC0223D2000` —— 与程序封面缓存里的 `ns2_04006CC0223D2000.raw` 一致。
+
+### 两边是同一种容器
+
+`tools/compare_glacier_pair.py` 对比结果（三个存档都一样）：
+
+| 检查 | 结果 |
+|---|---|
+| `index.save` 前 8 字节 | 完全一致（`03 00 00 00 01 0f 00 00` + `SSaveGameHeader`） |
+| `data.save` | 两边都是 zlib（`78 5e`），解压后都是 Glacier 对象流 |
+| 类型名表 | 结构一致，差异只来自内容不同（选项/进度/关卡不同） |
+
+所以 HITMAN 的规则用 `raw` 成对复制，档案是：
+
+```json
+{"id":"hitman-woa","ps5_title":"PPSA16388","ns2_title":"04006CC0223D2000",
+ "files":[{"ps5_save":"sdimg_{save}","ps5_file":"{file}",
+           "ns2_file":"{save}/{file}","converter":"raw"}]}
+```
+
+一条规则覆盖 3 个存档 × 2 个文件；PS5 的 `sdimg_SystemData` 绑出 `save=SystemData`，
+再要求 NS2 侧存在 `SystemData/data.save`，两边自然对齐。
+
+## 5. 本次随之修掉的东西
+
+1. **NS2 存档支持子目录**（根因修复）：`nx_collect_files()` 改为递归（深度 4），
+   返回相对路径；`nx_write_file()` 写嵌套文件时自动创建父目录；
+   NS2 备份/恢复保持目录结构（`util_list_files()` 递归枚举）；
+   同名配对改为按**文件名**匹配，并用 NS2 子目录名作为「属于哪个 PS5 存档」的提示。
+2. **PS5 侧也备份了**：上传前把即将被覆盖的 PS5 原文件存到
+   `sdmc:/ps5savesync/backup/ps5/<PS5标题ID>/<时间戳>/<存档名>/`（每个游戏留 10 份）。
+3. 日志保留上一份（`ps5savesync.prev.log`），并在日志里打印 NS2 标题 ID 与文件数。
+
+## 6. 还没有验证的部分
+
+`raw` 成对复制是否被 NS2 版游戏真正接受，需要真机测一次（PS5 进度 → NS2）。
+如果游戏拒绝，最有可能是 `index.save` 头里带平台/账号字段，那时再从这个方向做换头。
+测试前建议先记下 NS2 当前存档（程序每次同步前都会自动备份，也可先用 JKSV 手动导出一份）。
+

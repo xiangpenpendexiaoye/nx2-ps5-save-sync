@@ -105,19 +105,28 @@ file with the same name and size.
 
 ### 3.4 Safety
 
-- Before each sync the entire NS2 save is copied to `backup/<title>/<account>/<time>/`
-  with a `manifest.txt`; the 10 most recent backups are kept by default.
+- **Switch 2 side**: before each sync the entire save is copied to
+  `sdmc:/ps5savesync/backup/<NS2 title>/<account>/<timestamp>/`, keeping the save's own
+  folder layout, with a `manifest.txt` (time, title, account, reason, every file and its
+  size); the 10 most recent backups are kept per save.
+- **PS5 side**: before uploading (NS2 → PS5) the bytes that are *about to be overwritten*
+  are stored as `sdmc:/ps5savesync/backup/ps5/<PS5 title>/<timestamp>/<save>/`, 10 kept per
+  game — Garlic replaces the file in place and the console has no undo.
 - A **confirmation page** always comes before execution, showing direction, both saves,
   what will be overwritten, and the backup location.
-- Any backup can be picked from a **backup list** and restored.
+- Any backup can be picked from a **backup list** and restored, nested folders included.
 - Encrypted `DSSS` containers are detected and refused before writing (no false success).
-- Every step (find/create container, mount, map, backup, per-file work) is logged, so a
-  failure always leaves a trace.
+- Every step (find/create container, mount, map, backup, per-file work) is logged, and the
+  previous run's log survives as `ps5savesync.prev.log` instead of being truncated.
+
+> The backup happens *after* the mapping exists. When even the mapping cannot be built
+> (for example because the file names differ), the app stops before the backup — nothing
+> has been written at that point either.
 
 ### 3.5 Host-side verification
 
 ```
-== unit tests (util / json / gvas / pattern / profile) ==   80 checks, 0 failure(s)  (101 with real GVAS fixtures)
+== unit tests (util / json / gvas / pattern / profile) ==   99 checks, 0 failure(s)  (120 with real GVAS fixtures)
 == protocol tests (Garlic SaveMgr client, stubs) ==        32 checks, 0 failure(s)
 ```
 
@@ -240,7 +249,8 @@ sdmc:/config/ps5savesync/settings.json     Last console / accounts / language / 
 sdmc:/config/ps5savesync/ps5savesync.log   Run log
 sdmc:/ps5savesync/cache/icons/             Cover cache
 sdmc:/ps5savesync/work/                    Files downloaded from the PS5
-sdmc:/ps5savesync/backup/<NS2title>/<account>/<time>/   Full backup + manifest.txt before each sync
+sdmc:/ps5savesync/backup/<NS2title>/<account>/<time>/   Full NS2 backup + manifest.txt before each sync
+sdmc:/ps5savesync/backup/ps5/<PS5title>/<time>/<save>/  Copy of the PS5 file before it is overwritten
 ```
 
 Flow:
@@ -344,9 +354,22 @@ sides**, so a single rule covers every slot:
   what aligns the slots;
 - `ps5_save` may carry placeholders too and is matched as a **substring** (no need to
   repeat the `sdimg_sce_bu_` prefix);
+- **Folders are allowed on both sides**: `ns2_file` may be `SystemData/data.save`, so
+  `{save}/{file}` covers a game that keeps one folder per save type (that is HITMAN);
 - Limit: placeholder rules pair up files that already exist, so the very first sync
   (NS2 has no file yet) matches nothing — let the game save once on the NS2 first, or use
   a rule without placeholders.
+
+### 9.3 Built-in profiles
+
+| Game | PS5 | NS2 | converter | State |
+|---|---|---|---|---|
+| Stellar Blade | `PPSA13198` | `0400341027e14000` | `gvas` | ✅ verified both directions on hardware |
+| HITMAN World of Assassination | `PPSA16388` | `04006CC0223D2000` | `raw` | ⚠️ **experimental**, not verified save by save |
+
+Both HITMAN sides use the same container (`index.save` header + zlib `data.save`, Glacier
+engine), so the rule copies the pairs as they are; whether the game accepts them still needs
+a check on hardware — restore from a backup if it does not.
 
 To add a game: ① export the save with the Garlic web UI to see `save_name` and the file
 list; ② back up the NS2 save with JKSV or this app to see its file names; ③ decide the

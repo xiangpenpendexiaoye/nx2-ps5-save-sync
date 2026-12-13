@@ -9,7 +9,11 @@
 
 /* Verified against the stellar-blade-save-converter-v2 skill: the PS5 export
  * of both saves is ue4savegame.dpx.sav, the Switch 2 side keeps the class name
- * as the file name, and the only platform difference is the GVAS header. */
+ * as the file name, and the only platform difference is the GVAS header.
+ *
+ * HITMAN keeps one folder per save type on both consoles (PS5 "sdimg_SystemData"
+ * holds index.save + data.save, Switch 2 keeps "SystemData/index.save"), so one
+ * rule with placeholders pairs every folder and every file. */
 static const char DEFAULT_PROFILES[] =
     "{\n"
     "  \"schema\": 2,\n"
@@ -28,6 +32,17 @@ static const char DEFAULT_PROFILES[] =
     "         \"ns2_file\": \"StellarBladeSetting\", \"converter\": \"gvas\",\n"
     "         \"marker\": \"/Script/SB.SBGameOptionSaveData\",\n"
     "         \"optional\": true}\n"
+    "      ]\n"
+    "    },\n"
+    "    {\n"
+    "      \"id\": \"hitman-woa\",\n"
+    "      \"name_en\": \"HITMAN World of Assassination\",\n"
+    "      \"name_zh\": \"杀手 暗杀世界\",\n"
+    "      \"ps5_title\": \"PPSA16388\",\n"
+    "      \"ns2_title\": \"04006CC0223D2000\",\n"
+    "      \"files\": [\n"
+    "        {\"ps5_save\": \"sdimg_{save}\", \"ps5_file\": \"{file}\",\n"
+    "         \"ns2_file\": \"{save}/{file}\", \"converter\": \"raw\"}\n"
     "      ]\n"
     "    }\n"
     "  ]\n"

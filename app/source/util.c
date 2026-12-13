@@ -1,4 +1,4 @@
-﻿#include "util.h"
+#include "util.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -248,5 +248,72 @@ int util_list_dir(const char *path, char names[][96], int max, bool dirs_only)
         ++count;
     }
     closedir(directory);
+    return count;
+}
+
+const char *util_basename(const char *path)
+{
+    if (!path)
+        return "";
+    const char *slash = strrchr(path, '/');
+    return slash ? slash + 1 : path;
+}
+
+/* Walks `root` and collects every regular file as a path relative to it, keeping
+ * the folder layout ("SystemData/data.save"), the way a save may nest its files. */
+static void list_files_walk(const char *root, const char *prefix, char names[][96], int *count,
+                            int max, int depth)
+{
+    char directory_path[UTIL_PATH_MAX];
+    if (prefix[0])
+        snprintf(directory_path, sizeof(directory_path), "%s/%s", root, prefix);
+    else
+        snprintf(directory_path, sizeof(directory_path), "%s", root);
+
+    DIR *directory = opendir(directory_path);
+    if (!directory)
+        return;
+    struct dirent *entry;
+    while (*count < max && (entry = readdir(directory)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+            continue;
+        char relative[UTIL_PATH_MAX];
+        if (prefix[0])
+            snprintf(relative, sizeof(relative), "%s/%s", prefix, entry->d_name);
+        else
+            snprintf(relative, sizeof(relative), "%s", entry->d_name);
+        size_t root_length = strlen(root);
+        size_t relative_length = strlen(relative);
+        char full[UTIL_PATH_MAX];
+        if (root_length + relative_length + 2 > sizeof(full))
+            continue;
+        memcpy(full, root, root_length);
+        full[root_length] = '/';
+        memcpy(full + root_length + 1, relative, relative_length + 1);
+        struct stat info;
+        if (stat(full, &info) != 0)
+            continue;
+        if (S_ISDIR(info.st_mode)) {
+            if (depth > 1)
+                list_files_walk(root, relative, names, count, max, depth - 1);
+            continue;
+        }
+        if (!S_ISREG(info.st_mode))
+            continue;
+        /* Too long for the table: skip it instead of storing a truncated path
+         * that would name the wrong file. */
+        size_t length = strlen(relative);
+        if (length >= 96)
+            continue;
+        memcpy(names[*count], relative, length + 1);
+        ++*count;
+    }
+    closedir(directory);
+}
+
+int util_list_files(const char *root, char names[][96], int max)
+{
+    int count = 0;
+    list_files_walk(root, "", names, &count, max, 4);
     return count;
 }

@@ -1,4 +1,4 @@
-﻿/* Small helpers shared by every module: paths, files, formatting. */
+/* Small helpers shared by every module: paths, files, formatting. */
 #pragma once
 
 #include <stdbool.h>
@@ -42,3 +42,11 @@ void util_timestamp(char *out, size_t out_size);
  * most `max` names of up to 95 characters into `names` and returns how many
  * entries were found. With dirs_only, files are skipped. */
 int util_list_dir(const char *path, char names[][96], int max, bool dirs_only);
+
+/* Every regular file under `root`, as a path relative to it, so a save that keeps
+ * its files in folders ("SystemData/data.save") can be listed, backed up and
+ * restored without flattening anything. Depth limit 4, `max` names. */
+int util_list_files(const char *root, char names[][96], int max);
+
+/* The part of `path` after its last '/', or `path` itself. Never NULL. */
+const char *util_basename(const char *path);

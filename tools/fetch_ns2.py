@@ -1,11 +1,11 @@
-"""Read-only FTP helper for the Switch 2, used to diagnose a failed sync.
+"""FTP helper for the Switch 2, used to diagnose a failed sync.
 
     python tools/fetch_ns2.py tree /ps5savesync/backup
     python tools/fetch_ns2.py get /config/ps5savesync/ps5savesync.log
-    python tools/fetch_ns2.py get /config/x.json /config/y.json
+    python tools/fetch_ns2.py put ps5savesync.nro /switch/ps5savesync.nro
 
-Nothing is uploaded or deleted. Files are written into --out (default
-%USERPROFILE%\\Desktop\\_ns2dump) keeping their base name.
+`tree` and `get` only read. `put` writes to the console and is meant for
+installing a build or a hand-made profile, nothing else.
 """
 import argparse
 import ftplib
@@ -59,7 +59,7 @@ def main():
     parser.add_argument("--host", default="192.168.1.110")
     parser.add_argument("--port", type=int, default=1337)
     parser.add_argument("--out", default=DEFAULT_OUT)
-    parser.add_argument("command", choices=["tree", "get"])
+    parser.add_argument("command", choices=["tree", "get", "put"])
     parser.add_argument("paths", nargs="+")
     parser.add_argument("--depth", type=int, default=3)
     args = parser.parse_args()
@@ -68,13 +68,19 @@ def main():
     if args.command == "tree":
         for path in args.paths:
             tree(ftp, path, args.depth)
-    else:
+    elif args.command == "get":
         os.makedirs(args.out, exist_ok=True)
         for path in args.paths:
             local = os.path.join(args.out, os.path.basename(path) or "download")
             with open(local, "wb") as handle:
                 ftp.retrbinary("RETR " + path, handle.write)
             print(f"{path} -> {local} ({os.path.getsize(local)} bytes)")
+    else:
+        # put <local> <remote>
+        local, remote = args.paths[0], args.paths[1]
+        with open(local, "rb") as handle:
+            ftp.storbinary("STOR " + remote, handle)
+        print(f"{local} -> {remote} ({os.path.getsize(local)} bytes)")
     ftp.quit()
 
 

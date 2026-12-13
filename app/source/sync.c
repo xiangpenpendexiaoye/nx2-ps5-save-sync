@@ -301,25 +301,60 @@ static bool nx_file_exists(const char *name)
     return stat(path, &info) == 0;
 }
 
+/* How deep a save may nest its files. Some games keep one folder per slot
+ * (HITMAN stores SystemData/index.save, LocalProfile/data.save, ...), so the
+ * listing has to walk into them: a root-only listing saw zero files there and
+ * the pairing was refused as "no matching file". */
+#define NX_SAVE_DEPTH 4
+
+static void nx_walk(const char *prefix, char names[][96], int *count, int max, int depth)
+{
+    char directory_path[UTIL_PATH_MAX];
+    if (prefix[0])
+        snprintf(directory_path, sizeof(directory_path), "%s:/%s", NX_DEVICE, prefix);
+    else
+        snprintf(directory_path, sizeof(directory_path), "%s:/", NX_DEVICE);
+
+    DIR *directory = opendir(directory_path);
+    if (!directory)
+        return;
+    struct dirent *entry;
+    while (*count < max && (entry = readdir(directory)) != NULL) {
+        if (entry->d_name[0] == '.')
+            continue;
+        char relative[UTIL_PATH_MAX];
+        if (prefix[0])
+            snprintf(relative, sizeof(relative), "%s/%s", prefix, entry->d_name);
+        else
+            snprintf(relative, sizeof(relative), "%s", entry->d_name);
+        char path[UTIL_PATH_MAX];
+        snprintf(path, sizeof(path), "%s:/%s", NX_DEVICE, relative);
+        struct stat info;
+        if (stat(path, &info) != 0)
+            continue;
+        if (S_ISDIR(info.st_mode)) {
+            if (depth > 1)
+                nx_walk(relative, names, count, max, depth - 1);
+            continue;
+        }
+        if (!S_ISREG(info.st_mode))
+            continue;
+        /* Too long for the table: skip it rather than store a truncated name. */
+        size_t length = strlen(relative);
+        if (length >= 96)
+            continue;
+        memcpy(names[*count], relative, length + 1);
+        ++*count;
+    }
+    closedir(directory);
+}
+
+/* Every regular file of the mounted save, as a path relative to its root
+ * ("SystemData/data.save" as well as plain "StellarBladeSave00"). */
 static int nx_collect_files(char names[][96], int max)
 {
     int count = 0;
-    DIR *directory = opendir(NX_DEVICE ":/");
-    if (!directory)
-        return 0;
-    struct dirent *entry;
-    while (count < max && (entry = readdir(directory)) != NULL) {
-        if (entry->d_name[0] == '.')
-            continue;
-        char path[UTIL_PATH_MAX];
-        snprintf(path, sizeof(path), "%s:/%s", NX_DEVICE, entry->d_name);
-        struct stat info;
-        if (stat(path, &info) != 0 || !S_ISREG(info.st_mode))
-            continue;
-        snprintf(names[count], 96, "%s", entry->d_name);
-        ++count;
-    }
-    closedir(directory);
+    nx_walk("", names, &count, max, NX_SAVE_DEPTH);
     return count;
 }
 
@@ -447,6 +482,14 @@ static int nx_write_file(const char *name, const uint8_t *data, size_t size,
 {
     char path[UTIL_PATH_MAX];
     snprintf(path, sizeof(path), "%s:/%s", NX_DEVICE, name);
+
+    /* A nested file ("SystemData/data.save") needs its folder to exist; the game
+     * usually created it already, but a restored backup may not have. */
+    if (strchr(name, '/')) {
+        char parent[UTIL_PATH_MAX];
+        util_dirname(path, parent, sizeof(parent));
+        util_mkdir_p(parent);
+    }
 
     if (util_write_file(path, data, size) == 0)
         return 0;
@@ -602,6 +645,11 @@ static int backup_ns2_save(const char *ns2_title, const char *uid_text, const ch
     for (int i = 0; i < count; ++i) {
         char to[UTIL_PATH_MAX];
         snprintf(to, sizeof(to), "%s/%s", directory, names[i]);
+        /* Keep the save's own folder layout, so a nested save can be restored
+         * exactly as it was. */
+        char parent_dir[UTIL_PATH_MAX];
+        util_dirname(to, parent_dir, sizeof(parent_dir));
+        util_mkdir_p(parent_dir);
         char from[UTIL_PATH_MAX];
         snprintf(from, sizeof(from), "%s:/%s", NX_DEVICE, names[i]);
         if (util_copy_file(from, to) == 0)
@@ -639,8 +687,36 @@ static int backup_ns2_save(const char *ns2_title, const char *uid_text, const ch
     return 0;
 }
 
-/* --------------------------------------------------- detection (pairings) */
+/* Timestamp of the sync that is running, so every file of one upload lands in the
+ * same PS5 backup folder instead of one folder per file. */
+static char g_run_stamp[32];
 
+/* The PS5 save is replaced in place on the console - Garlic has no undo - so the
+ * exact bytes that are about to be overwritten are kept on the SD card first. */
+static void backup_ps5_file(const SyncRequest *request, const char *save_name, const char *file,
+                            const uint8_t *data, size_t size)
+{
+    if (!data || size == 0)
+        return;
+    char parent[UTIL_PATH_MAX];
+    snprintf(parent, sizeof(parent), APP_BACKUP_DIR "/ps5/%s", request->target.ps5_title);
+    char directory[UTIL_PATH_MAX];
+    snprintf(directory, sizeof(directory), "%s/%s%s%s", parent,
+             g_run_stamp[0] ? g_run_stamp : "unknown", save_name[0] ? "/" : "",
+             save_name);
+    util_mkdir_p(directory);
+
+    char path[UTIL_PATH_MAX];
+    snprintf(path, sizeof(path), "%s/%s", directory, util_basename(file));
+    if (util_write_file(path, data, size) == 0) {
+        app_log("  PS5 backup: %s", path);
+        prune_backups(parent);
+    } else {
+        app_log("  warning: cannot keep a copy of the PS5 file at %s", path);
+    }
+}
+
+/* --------------------------------------------------- detection (pairings) */
 typedef struct {
     char save_name[64];
     char file[96];
@@ -875,21 +951,35 @@ static int mapping_detect(const SyncRequest *request, const Ps5SaveList *saves,
         }
 
         /* One mapping per Switch 2 file, preferring the PS5 file with the same
-         * name and the same size. */
+         * name, then the same size, then the PS5 save whose folder name matches
+         * the Switch 2 folder the file sits in ("SystemData/data.save" belongs to
+         * the PS5 save called ...SystemData). */
         for (int n = 0; n < ns2_files && mapping->count < SYNC_MAX_FILES; ++n) {
             uint64_t ns2_size = 0;
             bool have_size = nx_file_size(ns2_names[n], &ns2_size);
+            const char *ns2_base = util_basename(ns2_names[n]);
+            char ns2_folder[96] = {0};
+            const char *slash = strrchr(ns2_names[n], '/');
+            if (slash && slash != ns2_names[n])
+                snprintf(ns2_folder, sizeof(ns2_folder), "%.*s",
+                         (int)(slash - ns2_names[n]), ns2_names[n]);
+
             int best = -1;
+            int best_score = -1;
             for (int c = 0; c < candidate_count; ++c) {
-                if (strcmp(candidates[c].name, ns2_names[n]) != 0)
+                if (strcmp(candidates[c].name, ns2_base) != 0)
                     continue;
-                if (best < 0) {
+                int score = 0;
+                if (!ns2_folder[0] || util_contains(order[candidates[c].slot], ns2_folder))
+                    score += 2;
+                if (have_size && candidates[c].size == ns2_size)
+                    score += 4;
+                if (score > best_score) {
+                    best_score = score;
                     best = c;
                 }
-                if (have_size && candidates[c].size == ns2_size) {
-                    best = c;
+                if (best_score == 6)
                     break;
-                }
             }
             if (best < 0)
                 continue;
@@ -900,8 +990,9 @@ static int mapping_detect(const SyncRequest *request, const Ps5SaveList *saves,
             snprintf(map->ns2_file, sizeof(map->ns2_file), "%s", ns2_names[n]);
             map->marker[0] = '\0'; /* no conversion: byte copy */
             map->optional = false;
-            app_log("  same name: %s (PS5 %llu bytes in %s, Switch 2 %llu bytes)", ns2_names[n],
-                    candidates[best].size, order[candidates[best].slot], ns2_size);
+            app_log("  same name: %s <-> %s/%s (PS5 %llu bytes, Switch 2 %llu bytes)",
+                    ns2_names[n], order[candidates[best].slot], candidates[best].name,
+                    candidates[best].size, ns2_size);
         }
 
         if (mapping->count == 0 && ns2_files == 1 && candidate_count == 1) {
@@ -1131,6 +1222,7 @@ static int push_file(const SyncRequest *request, const Ps5SaveList *saves,
         free(ns2_data);
         return -1;
     }
+    backup_ps5_file(request, map->ps5_save, map->ps5_file, ps5_data, ps5_size);
 
     GvasReport report;
     memset(&report, 0, sizeof(report));
@@ -1401,7 +1493,7 @@ int sync_preview_restore_at(const SyncRequest *request, const char *dir, char *t
     }
 
     static char files[64][96];
-    int count = util_list_dir(dir, files, 64, false);
+    int count = util_list_files(dir, files, 64);
     int shown = 0;
     char list[256] = {0};
     for (int i = 0; i < count && i < 64; ++i) {
@@ -1451,7 +1543,7 @@ int sync_restore_backup_at(const SyncRequest *request, const char *dir, SyncResu
         return -1;
 
     static char files[64][96];
-    int count = util_list_dir(dir, files, 64, false);
+    int count = util_list_files(dir, files, 64);
     int restored = 0;
     int status = 0;
     for (int i = 0; i < count && i < 64 && status == 0; ++i) {
@@ -1534,6 +1626,7 @@ int sync_run(const SyncRequest *request, SyncResult *result, char *error, size_t
     memset(result, 0, sizeof(*result));
     if (error && error_size)
         error[0] = '\0';
+    util_timestamp(g_run_stamp, sizeof(g_run_stamp));
 
     char uid_text[40];
     nx_uid_text(request->target.uid, uid_text, sizeof(uid_text));

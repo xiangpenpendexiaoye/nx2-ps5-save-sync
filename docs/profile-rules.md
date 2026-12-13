@@ -111,6 +111,28 @@
   PS5 也有同名文件 → 自动生成两条映射；
 - `optional` 会应用到展开出来的每一条映射。
 
+### 子目录：一条规则覆盖"每个存档一个文件夹"
+
+`ns2_file` 允许带目录。NS2 存档里的子目录会被递归枚举（深度 4），返回的是**相对路径**，
+例如 `SystemData/data.save`。HITMAN 就是这种结构：
+
+```
+PS5                                  NS2
+sdimg_SystemData/{index,data}.save   SystemData/{index,data}.save
+sdimg_LocalProfile/{index,data}.save LocalProfile/{index,data}.save
+sdimg_QuickSave0/{index,data}.save   QuickSave0/{index,data}.save
+```
+
+一条规则就能覆盖全部六个文件：
+
+```json
+{"ps5_save": "sdimg_{save}", "ps5_file": "{file}",
+ "ns2_file": "{save}/{file}", "converter": "raw"}
+```
+
+`sdimg_SystemData` 让 `{save}` 绑到 `SystemData`，随后要求 NS2 侧存在
+`SystemData/data.save`；文件夹名对不上就不会误配。
+
 ### 实现（`app/source/pattern.c`）
 
 模式先切成「字面量段 + 占位符」记号，然后回溯匹配：每个占位符先尝试最长的捕获，

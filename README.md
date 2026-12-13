@@ -88,20 +88,30 @@ GVAS 文件借一份平台头，实在借不到就原样写入并给出警告。
 
 选游戏时**左右两侧各选一个再按「下一步」**即可，配对记录只是便利、不是同步前提。
 映射的确定顺序：内置档案（`profiles.json`）→ GVAS 类名自动识别 → 同名文件 →
-两边各只有一个文件时的直接配对。多存档槽游戏会**遍历所有槽位**挑"同名且体积相同"的文件。
+两边各只有一个文件时的直接配对。多存档槽游戏会**遍历所有槽位**挑"同名且体积相同"的文件；
+NS2 存档里带子目录（每个存档一个文件夹）也能正常枚举、备份与写入（深度 4 层）。
 
 ### 3.4 安全机制
 
-- 每次同步前把 NS2 侧整份存档备份到 `backup/<title>/<账户>/<时间>/` 并写 `manifest.txt`，默认保留最近 10 份；
+- **NS2 侧**：每次同步前把整份存档备份到 `sdmc:/ps5savesync/backup/<NS2标题ID>/<账户ID>/<时间戳>/`，
+  保持存档里的目录结构，并写 `manifest.txt`（记录时间、标题 ID、账户、原因、每个文件与体积），
+  每个存档只保留最近 10 份；
+- **PS5 侧**：往 PS5 上传（NS2 → PS5）前，先把**即将被覆盖的 PS5 原文件**存到
+  `sdmc:/ps5savesync/backup/ps5/<PS5标题ID>/<时间戳>/<存档名>/`，每个游戏保留最近 10 份
+  —— 因为 Garlic 的写入是就地替换，主机上没有撤销；
 - 执行前一律经过**确认页**，列出方向、两侧存档情况、会覆盖什么；
-- 可从**备份列表**里选任意一次备份恢复；
+- 可从**备份列表**里选任意一次备份恢复（备份里是嵌套目录也能原样还原）；
 - 写入前检查是否为加密 `DSSS` 容器，是则拒绝，避免"假成功"；
-- 每一步（查存档/建容器/挂载/映射/备份/逐文件）都写日志，失败必定留痕。
+- 每一步（查存档/建容器/挂载/映射/备份/逐文件）都写日志，失败必定留痕；
+  日志每次启动会把上一份改名成 `ps5savesync.prev.log` 而不是直接删掉，方便事后排查。
+
+> 注意：备份发生在**映射建立之后**。如果连映射都建不起来（例如两边文件名对不上），
+> 程序会在备份之前就退出——那种情况下也确实没有任何写入，存档没被改。
 
 ### 3.5 主机侧验证
 
 ```
-== unit tests (util / json / gvas / pattern / profile) ==   80 checks, 0 failure(s)  (有真实 GVAS 样本时 101)
+== unit tests (util / json / gvas / pattern / profile) ==   99 checks, 0 failure(s)  (有真实 GVAS 样本时 120)
 == protocol tests (Garlic SaveMgr client, stubs) ==        32 checks, 0 failure(s)
 ```
 
@@ -211,9 +221,11 @@ sdmc:/config/ps5savesync/profiles.json     游戏档案（可自己加游戏）
 sdmc:/config/ps5savesync/pairs.json        手工配对结果
 sdmc:/config/ps5savesync/settings.json     上次的主机 / 账户 / 语言 / 选项
 sdmc:/config/ps5savesync/ps5savesync.log   运行日志
+sdmc:/config/ps5savesync/ps5savesync.prev.log  上一次运行的日志（不会被下次启动冲掉）
 sdmc:/ps5savesync/cache/icons/             封面缓存
 sdmc:/ps5savesync/work/                    从 PS5 下载的中间文件
-sdmc:/ps5savesync/backup/<NS2title>/<账户>/<时间>/   每次同步前的整份备份 + manifest.txt
+sdmc:/ps5savesync/backup/<NS2title>/<账户>/<时间>/   每次同步前的整份 NS2 备份 + manifest.txt
+sdmc:/ps5savesync/backup/ps5/<PS5title>/<时间>/<存档名>/  上传前那份 PS5 原文件
 ```
 
 操作流程：
@@ -302,8 +314,20 @@ python3 tools/mock_ps5.py --root ./mock-saves --port 8082 \
 - `{name}` 是通配符（不是正则）：匹配 1 个以上字符，遇到旁边的字面量就停；
   同一个名字在两边必须绑定同一段文字，这正是"槽位对齐"的来源；
 - `ps5_save` 也可以带占位符，且按**子串**匹配（`sdimg_sce_bu_` 前缀不用写）；
+- **两侧都可以带目录**：`ns2_file` 允许写成 `SystemData/data.save`，
+  `{save}/{file}` 这种写法可以一条规则覆盖"每个存档一个文件夹"的游戏（HITMAN 就是这样）；
 - 限制：占位符规则靠两边已有的文件推导配对，所以**首次同步**（NS2 还没有文件）时
   这条规则匹配不到东西——先让游戏在 NS2 上存一次档，或者用不带占位符的规则。
+
+### 9.3 内置档案一览
+
+| 游戏 | PS5 | NS2 | converter | 状态 |
+|---|---|---|---|---|
+| 剑星 / Stellar Blade | `PPSA13198` | `0400341027e14000` | `gvas` | ✅ 双向真机验证 |
+| 杀手 暗杀世界 / HITMAN World of Assassination | `PPSA16388` | `04006CC0223D2000` | `raw` | ⚠️ **实验性**，未逐项验证 |
+
+HITMAN 两边格式同构（`index.save` 头 + zlib 的 `data.save`，Glacier 引擎），所以先按 `raw`
+原样成对复制；是否被游戏接受还需要真机确认，验证时请用备份恢复兜底。
 
 ### 9.3 新增步骤
 
