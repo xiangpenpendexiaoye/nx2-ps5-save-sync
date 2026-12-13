@@ -99,13 +99,14 @@ GVAS 文件借一份平台头，实在借不到就原样写入并给出警告。
 ### 3.5 主机侧验证
 
 ```
-== unit tests (util / json / gvas / profile) ==        40 checks, 0 failure(s)  (有真实 GVAS 样本时 61)
-== protocol tests (Garlic SaveMgr client, stubs) ==    32 checks, 0 failure(s)
+== unit tests (util / json / gvas / pattern / profile) ==   80 checks, 0 failure(s)  (有真实 GVAS 样本时 101)
+== protocol tests (Garlic SaveMgr client, stubs) ==        32 checks, 0 failure(s)
 ```
 
 GVAS 部分用**真实存档**做逐字节校验（14,088,278 字节主存档 + 76,818 字节设置存档）：
 两个方向结果与样本 `memcmp` 全等、55 条 custom version 集合相等、设置存档
 `SBGameOptionSaveData` 同样成立、错误 marker 会被拒绝。
+占位符匹配与档案 `converter` 解析有独立单测（含失败回滚、同名绑定、非法模式）。
 字形与界面语言也有自检（`tools/check_font.py`、`tools/check_ui_i18n.py`）。
 
 **仍然只是推断、未逐个游戏真机验证的部分**：`/24` 扫描在所有网络环境下的耗时、
@@ -164,7 +165,8 @@ app/                        Switch 2 NRO 工程（devkitA64 + libounce）
     assets.c / assets.h     编译进固件的 PS5 / Switch 2 标识（启动解码一次）
     assets_data.c           由 tools/make_assets.ps1 生成的图片字节数组
     pairs.c / pairs.h       手工配对库（pairs.json）
-    profile.c / profile.h   游戏档案（PS5 title id ⇄ NS2 title id ⇄ 文件映射）
+    profile.c / profile.h   游戏档案（PS5 title id ⇄ NS2 title id ⇄ 文件映射 ⇄ converter 类型）
+    pattern.c / pattern.h   档案文件名里的命名占位符（`{slot}`）匹配与展开
     gvas.c / gvas.h         GVAS 头拼接、class 名自动识别、custom version 集合校验
     json.c / json.h         极简 JSON 扫描器（切片式，不建 DOM）
     msg.c / msg.h           界面错误文案的中文对照表（由 make_messages.py 生成）
@@ -239,11 +241,11 @@ python3 tools/mock_ps5.py --root ./mock-saves --port 8082 \
 
 ## 9. 游戏档案（新增游戏的方法）
 
-`sdmc:/config/ps5savesync/profiles.json`：
+`sdmc:/config/ps5savesync/profiles.json`。**加一个游戏 = 加一段 JSON，不用改 NRO、不用重新编译。**
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "games": [
     {
       "id": "stellar-blade",
@@ -253,10 +255,11 @@ python3 tools/mock_ps5.py --root ./mock-saves --port 8082 \
       "ns2_title": "0400341027e14000",
       "files": [
         {"ps5_save": "StellarBladeSave00", "ps5_file": "ue4savegame.dpx.sav",
-         "ns2_file": "StellarBladeSave00", "marker": "/Script/SB.SBSaveGame"},
+         "ns2_file": "StellarBladeSave00", "converter": "gvas",
+         "marker": "/Script/SB.SBSaveGame"},
         {"ps5_save": "StellarBladeSetting", "ps5_file": "ue4savegame.dpx.sav",
-         "ns2_file": "StellarBladeSetting", "marker": "/Script/SB.SBGameOptionSaveData",
-         "optional": true}
+         "ns2_file": "StellarBladeSetting", "converter": "gvas",
+         "marker": "/Script/SB.SBGameOptionSaveData", "optional": true}
       ]
     }
   ]
@@ -267,14 +270,50 @@ python3 tools/mock_ps5.py --root ./mock-saves --port 8082 \
 - `ns2_title`：NS2 的 Application ID（16 位十六进制，形如 `0400xxxxxxxxxxxx`）；
 - `ps5_save`：Garlic `/api/saves` 里存档目录名的**子串**（多个存档里挑对的那个）；
 - `ps5_file` / `ns2_file`：两边存档内部对应的文件名；
-- `marker`：存档类名（GVAS 拼接点）；`optional: true` 表示设置/选项类存档，缺失时跳过。
+- `marker`：存档类名（GVAS 拼接点，只有 `converter: gvas` 需要）；
+- `converter`：这个文件怎么转换，见下；
+- `optional: true`：设置/选项类存档，缺失时跳过（受"同步选项存档"开关控制）。
 
-新增步骤：① 用 Garlic 网页版导出该游戏存档看 `save_name` 与文件列表；② 用 JKSV 或本程序
-备份 NS2 侧存档看文件名；③ 两边文件分别找 marker 确认都是 `GVAS` 且偏移一致；
-④ 按上面格式写进 `profiles.json`。
+### 9.1 `converter`：每个文件怎么转
 
-> 非 UE4/GVAS 且非 JSON 的存档（例如带校验和的固定长度二进制结构）不能只靠拼接互转，
-> 需要单独写转换器；本版本不做。
+| 值 | 含义 | 适用 |
+|---|---|---|
+| `gvas` | 换头拼接：`目标平台头[0..marker) + 源存档数据[marker..末尾)` | UE4 存档，两边只有平台头不同 |
+| `json` | 字段级合并：源字段覆盖目标，目标独有的字段保留，账号字段（`UID`/`AccountId` 等）永远用目标自己的 | 整份存档是一个 JSON 文档的游戏 |
+| `raw` | 原样复制，不做任何转换 | 两边文件本来就同构，只是换了容器 |
+| `auto`（不写就是它） | 按数据自动判断：有 `marker` → `gvas`，两边都是 JSON → `json`，否则 `raw` | 兼容旧档案 |
+
+写了明确的 `converter` 就不会悄悄降级：数据对不上时直接报错（中文提示），
+不会把一个游戏读不出来的文件写进去。**明确失败比"看起来成功"安全。**
+
+### 9.2 占位符：一个槽位一条规则
+
+文件名里可以写 `{slot}`（或 `${slot}`），两边**共享同名捕获值**，一条规则覆盖所有槽位：
+
+```json
+{"ps5_save": "PRAGMATASave{slot}", "ps5_file": "data{slot}.bin",
+ "ns2_file": "data{slot}.bin", "converter": "raw"}
+```
+
+- 匹配时按两边**真实存在的文件**配对：NS2 有 `data000.bin` / `data00-1.bin`，
+  PS5 也有同名文件 → 自动生成两条映射，不用手写两遍；
+- `{name}` 是通配符（不是正则）：匹配 1 个以上字符，遇到旁边的字面量就停；
+  同一个名字在两边必须绑定同一段文字，这正是"槽位对齐"的来源；
+- `ps5_save` 也可以带占位符，且按**子串**匹配（`sdimg_sce_bu_` 前缀不用写）；
+- 限制：占位符规则靠两边已有的文件推导配对，所以**首次同步**（NS2 还没有文件）时
+  这条规则匹配不到东西——先让游戏在 NS2 上存一次档，或者用不带占位符的规则。
+
+### 9.3 新增步骤
+
+① 用 Garlic 网页版导出该游戏存档，看 `save_name` 与文件列表；
+② 用 JKSV 或本程序备份 NS2 侧存档，看文件名；
+③ 判断类型：两边只有平台头不同 → `gvas`（找 marker）；整份是 JSON → `json`；
+   字节级同构 → `raw`；
+④ 按上面格式写进 `profiles.json`，同步时日志里会打印每条规则命中了几个文件。
+
+> 非 UE4/GVAS、非 JSON、又不是字节同构的存档（例如带校验和的定长二进制结构）不能靠声明
+> 解决，需要单独写转换器；本版本不做。
+> RE Engine（`DSSS` 加密）存档见第 12 节，任何 `converter` 都救不了，程序会拒绝写入。
 
 ## 10. 已知限制与风险
 
@@ -295,6 +334,8 @@ python3 tools/mock_ps5.py --root ./mock-saves --port 8082 \
 - [ ] 后台线程 + 取消按钮；传输队列
 - [ ] PS5 侧「重建 PFS + import_finish」路径，避免文件变大写不进去
 - [ ] 双向时间戳比较（谁新同步谁），以及「一键互相同步」
+- [ ] 档案规则**自动建议**工具：读两边文件表自动生成 `profiles.json` 条目
+      （设计见 `docs/profile-rules.md` 第 4 节），把"加游戏"降到"传两个目录"
 - [ ] profiles 在线库 / 从 JKSV 备份自动识别 NS2 文件清单
 - [ ] 更多游戏档案（先用 mock + 真存档把转换测通再发布）
 

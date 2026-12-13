@@ -32,37 +32,44 @@
 
 ## 可落地的改进（按收益排序）
 
-### 1. 把 profile 升级为"转换器类型 + 文件规则"（收益最大）
+### 1. 把 profile 升级为"转换器类型 + 文件规则"（收益最大）✅ 已实现（v0.10.0）
 
-给 `profiles.json` 的每个文件加一个 `converter` 字段（默认 `gvas`），让格式分派数据化：
+给 `profiles.json` 的每个文件加一个 `converter` 字段（默认 `auto`），让格式分派数据化：
 
 ```json
 {
+  "schema": 2,
   "id": "some-game",
   "ps5_title": "...", "ns2_title": "...",
   "files": [
-    {"ps5_save":"...", "ps5_file":"...", "ns2_file":"...",
-     "converter":"gvas"|"json"|"raw"|"regex-text",
-     "marker":"/Script/..."}        // gvas 用
-  ],
-  "placeholders": {"${slot}": "[0-9]+"}   // 命名正则，像 GPSaveConverter
+    {"ps5_save":"...", "ps5_file":"data{slot}.bin", "ns2_file":"data{slot}.bin",
+     "converter":"gvas",                    // gvas | json | raw | auto（默认）
+     "marker":"/Script/..."}                 // 只有 gvas 需要
+  ]
 }
 ```
 
-`sync.c` 里 `converter` 分支调用 `gvas_convert` / `jsonsave_merge` / `memcpy` / 正则文本替换。
-这样新增游戏只加 JSON，不动 C 代码。当前 v0.9.1 的 `gvas`/`json`/`raw` 三条路径已经天然对应
-这三个 converter，改造成本主要在 `profile.h/c` 加字段 + `sync.c` 分派。
+（最初设想的 `"placeholders": {"${slot}": "[0-9]+"}` 正则约束没有实现：占位符靠两边
+真实文件枚举，本来就不需要用户写正则，多写一层只是多一个出错的地方。）
 
-### 2. 增加"文件翻译规则"的命名正则支持
+`schema: 2` 的实际字段、`converter` 语义与占位符规则见 **[profile-rules.md](profile-rules.md)**。
+`sync.c` 里按 `converter` 分派到 `gvas_convert` / `jsonsave_merge` / 字节复制，显式值不降级。
+这样新增游戏只加 JSON，不动 C 代码。
 
-借鉴 `FileTranslation.NamedRegexGroups`：让 `ps5_file` / `ns2_file` 支持 `${slot}` 这种占位符，
-两边共享同一个捕获值（例如 PS5 `save_slot_2.sav` ⇄ NS2 `slot_2/save.dat`）。
+### 2. 增加"文件翻译规则"的命名占位符支持 ✅ 已实现（v0.10.0）
+
+借鉴 `FileTranslation.NamedRegexGroups`：`ps5_file` / `ns2_file` 支持 `{slot}` / `${slot}`，
+两边共享同名捕获值（例如 PS5 `data000.bin` ⇄ NS2 `data000.bin`），一个规则覆盖所有槽位。
+实现是**通配符匹配**（`app/source/pattern.c`，带回溯与步数上限），不是 POSIX 正则 ——
+devkitPro 里没有正则库，而实际需求也不需要。
 对我们的价值：多存档槽游戏（PRAGMATA 有 9 槽、双人成行有 3 文件）不用为每个槽写一条规则。
 
-### 3. 加"规则自动建议"工具（众包入口）
+### 3. 加"规则自动建议"工具（众包入口）📋 设计已定，待实现
 
 借鉴 `TranslationSuggester`：PC 端工具读两边文件表（用户从 Garlic 网页 / JKSV 导出），
-自动建议 `profiles.json` 条目，用户确认后贡献。这能把"加游戏"的门槛从"会写 C"降到"会传两个目录"。
+自动建议 `profiles.json` 条目，用户确认后贡献。详细设计（输入、打分算法、输出、
+安全默认值、验收方式、NRO 内后续）见 **[profile-rules.md 第 4 节](profile-rules.md#4-规则自动建议工具设计稿尚未实现)**。
+这能把"加游戏"的门槛从"会写 C"降到"会传两个目录"。
 
 ### 4. GVAS 深度支持（同 gvas-converter）
 

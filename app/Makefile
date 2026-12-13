@@ -9,7 +9,7 @@ BUILD       := build
 SOURCES     := source
 APP_TITLE   := PS5 SaveSync
 APP_AUTHOR  := 香喷喷的小野野
-APP_VERSION := 0.9.1
+APP_VERSION := 0.10.0
 
 ARCH := $(SWITCH2_CPU) -mtp=soft -fPIE
 LD   := $(PREFIX)gcc

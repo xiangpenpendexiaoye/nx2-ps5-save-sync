@@ -15,7 +15,7 @@ STATUS=0
 echo "== unit tests (util / json / gvas / profile) =="
 gcc -O1 -Wall -Wextra -std=gnu11 -I"${APP}" \
     "${HERE}/host_test.c" \
-    "${APP}/util.c" "${APP}/json.c" "${APP}/gvas.c" "${APP}/profile.c" \
+    "${APP}/util.c" "${APP}/json.c" "${APP}/gvas.c" "${APP}/profile.c" "${APP}/pattern.c" \
     -o "${OUT}" || exit 1
 
 FIXTURES="${FIXTURES:-${HERE}/fixtures}"
@@ -30,7 +30,7 @@ echo
 echo "== protocol tests (Garlic SaveMgr client, stubbed sockets) =="
 gcc -O1 -Wall -Wextra -std=gnu11 -I"${APP}" \
     "${HERE}/protocol_test.c" "${HERE}/host_net_stub.c" \
-    "${APP}/util.c" "${APP}/json.c" "${APP}/gvas.c" "${APP}/profile.c" "${APP}/ps5.c" \
+    "${APP}/util.c" "${APP}/json.c" "${APP}/gvas.c" "${APP}/profile.c" "${APP}/pattern.c" "${APP}/ps5.c" \
     -o "${OUT}" || exit 1
 "${OUT}" || STATUS=1
 rm -f "${OUT}"

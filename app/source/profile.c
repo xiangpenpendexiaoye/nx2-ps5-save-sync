@@ -12,7 +12,7 @@
  * as the file name, and the only platform difference is the GVAS header. */
 static const char DEFAULT_PROFILES[] =
     "{\n"
-    "  \"schema\": 1,\n"
+    "  \"schema\": 2,\n"
     "  \"games\": [\n"
     "    {\n"
     "      \"id\": \"stellar-blade\",\n"
@@ -22,9 +22,11 @@ static const char DEFAULT_PROFILES[] =
     "      \"ns2_title\": \"0400341027e14000\",\n"
     "      \"files\": [\n"
     "        {\"ps5_save\": \"StellarBladeSave00\", \"ps5_file\": \"ue4savegame.dpx.sav\",\n"
-    "         \"ns2_file\": \"StellarBladeSave00\", \"marker\": \"/Script/SB.SBSaveGame\"},\n"
+    "         \"ns2_file\": \"StellarBladeSave00\", \"converter\": \"gvas\",\n"
+    "         \"marker\": \"/Script/SB.SBSaveGame\"},\n"
     "        {\"ps5_save\": \"StellarBladeSetting\", \"ps5_file\": \"ue4savegame.dpx.sav\",\n"
-    "         \"ns2_file\": \"StellarBladeSetting\", \"marker\": \"/Script/SB.SBGameOptionSaveData\",\n"
+    "         \"ns2_file\": \"StellarBladeSetting\", \"converter\": \"gvas\",\n"
+    "         \"marker\": \"/Script/SB.SBGameOptionSaveData\",\n"
     "         \"optional\": true}\n"
     "      ]\n"
     "    }\n"
@@ -98,11 +100,12 @@ static int parse_set(ProfileSet *set, const char *text, size_t length)
                 copy_from_document(file->ps5_file, sizeof(file->ps5_file), file_element, file_end, "ps5_file");
                 copy_from_document(file->ns2_file, sizeof(file->ns2_file), file_element, file_end, "ns2_file");
                 copy_from_document(file->marker, sizeof(file->marker), file_element, file_end, "marker");
+                char converter[16];
+                copy_from_document(converter, sizeof(converter), file_element, file_end, "converter");
+                file->converter = profile_converter_from_name(converter);
                 json_object_bool(file_element, file_end, "optional", &file->optional);
                 if (!file->ps5_file[0] || !file->ns2_file[0])
                     continue;
-                if (!file->marker[0])
-                    copy_text(file->marker, sizeof(file->marker), "/Script/SB.SBSaveGame");
                 ++profile->file_count;
             }
         }
@@ -168,4 +171,36 @@ const char *profile_name(const GameProfile *profile, bool chinese)
     if (profile->name_en[0])
         return profile->name_en;
     return profile->id;
+}
+
+ProfileConverter profile_converter_from_name(const char *name)
+{
+    if (!name || !name[0])
+        return PROFILE_CONVERTER_AUTO;
+    if (strcmp(name, "gvas") == 0 || strcmp(name, "GVAS") == 0)
+        return PROFILE_CONVERTER_GVAS;
+    if (strcmp(name, "json") == 0 || strcmp(name, "JSON") == 0)
+        return PROFILE_CONVERTER_JSON;
+    if (strcmp(name, "raw") == 0 || strcmp(name, "RAW") == 0)
+        return PROFILE_CONVERTER_RAW;
+    if (strcmp(name, "auto") == 0 || strcmp(name, "AUTO") == 0)
+        return PROFILE_CONVERTER_AUTO;
+    /* A word from a newer schema is not understood here; falling back to the
+     * automatic path keeps the profile usable instead of dropping the game. */
+    return PROFILE_CONVERTER_AUTO;
+}
+
+const char *profile_converter_name(ProfileConverter converter)
+{
+    switch (converter) {
+    case PROFILE_CONVERTER_GVAS:
+        return "gvas";
+    case PROFILE_CONVERTER_JSON:
+        return "json";
+    case PROFILE_CONVERTER_RAW:
+        return "raw";
+    case PROFILE_CONVERTER_AUTO:
+    default:
+        return "auto";
+    }
 }

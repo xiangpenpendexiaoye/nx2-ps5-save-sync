@@ -14,6 +14,7 @@
 
 #include "gvas.h"
 #include "json.h"
+#include "pattern.h"
 #include "profile.h"
 #include "util.h"
 
@@ -122,6 +123,68 @@ static void test_json(void)
     }
 }
 
+static void test_pattern(void)
+{
+    printf("pattern\n");
+    PatternBind bind;
+    char out[96];
+
+    check(!pattern_has_placeholder("ue4savegame.dpx.sav"), "plain name has no placeholder");
+    check(pattern_has_placeholder("data{slot}.bin"), "brace placeholder found");
+    check(pattern_has_placeholder("data${slot}.bin"), "dollar placeholder found");
+
+    memset(&bind, 0, sizeof(bind));
+    check(pattern_match("data{slot}.bin", "data000.bin", &bind), "slot captured");
+    check(bind.count == 1, "one binding");
+    check_text(bind.values[0], "000", "slot value");
+    check(pattern_expand("data{slot}.bin", &bind, out, sizeof(out)) == 0 &&
+              strcmp(out, "data000.bin") == 0,
+          "expand round-trip");
+
+    /* The same name binds the same text on both sides: that is what pairs the
+     * two consoles' files. */
+    check(pattern_match("data${slot}.bin", "data000.bin", &bind), "shared binding reused");
+    check(!pattern_match("data{slot}.bin", "data00-1.bin", &bind), "different value rejected");
+
+    /* A failed match must leave the bindings untouched so the caller can go on
+     * with the next candidate. */
+    PatternBind fresh;
+    memset(&fresh, 0, sizeof(fresh));
+    check(!pattern_match("data{slot}.bin", "nope", &fresh), "no match");
+    check(fresh.count == 0, "failed match leaves no bindings");
+
+    memset(&fresh, 0, sizeof(fresh));
+    check(pattern_match_contains("PRAGMATA{slot}", "sdimg_sce_bu_PRAGMATA2", &fresh),
+          "contains match");
+    check(fresh.count == 1 && strcmp(fresh.values[0], "2") == 0, "contains binding");
+
+    memset(&fresh, 0, sizeof(fresh));
+    check(pattern_match("StellarBladeSave00", "StellarBladeSave00", &fresh),
+          "literal pattern matches its text");
+    check(!pattern_match("StellarBladeSave00", "StellarBladeSave01", &fresh),
+          "literal pattern rejects another name");
+
+    /* Two placeholders, and the tail literal decides where the first one ends. */
+    memset(&fresh, 0, sizeof(fresh));
+    check(pattern_match("{a}-{b}.sav", "1-2.sav", &fresh), "two placeholders");
+    check(fresh.count == 2, "two bindings");
+    check(strcmp(fresh.names[0], "a") == 0 && strcmp(fresh.values[0], "1") == 0, "first name");
+    check(strcmp(fresh.names[1], "b") == 0 && strcmp(fresh.values[1], "2") == 0, "second name");
+    check(pattern_expand("{a}-{b}.sav", &fresh, out, sizeof(out)) == 0 &&
+              strcmp(out, "1-2.sav") == 0,
+          "two-placeholder expand");
+
+    /* An unbound name cannot be expanded, and a malformed pattern never matches. */
+    memset(&fresh, 0, sizeof(fresh));
+    check(pattern_expand("{missing}.bin", &fresh, out, sizeof(out)) != 0, "unbound expand fails");
+    check(!pattern_match("data{slot.bin", "data0.bin", &fresh), "unclosed brace rejected");
+    check(!pattern_match("data{}.bin", "data0.bin", &fresh), "empty name rejected");
+
+    /* A placeholder never matches an empty string. */
+    memset(&fresh, 0, sizeof(fresh));
+    check(!pattern_match("data{slot}", "data", &fresh), "placeholder needs at least one byte");
+}
+
 static void test_profile(void)
 {
     printf("profile\n");
@@ -138,12 +201,46 @@ static void test_profile(void)
         check_text(game->files[0].ps5_file, "ue4savegame.dpx.sav", "ps5 file");
         check_text(game->files[0].ns2_file, "StellarBladeSave00", "ns2 file");
         check_text(game->files[0].marker, "/Script/SB.SBSaveGame", "main marker");
+        check(game->files[0].converter == PROFILE_CONVERTER_GVAS, "main converter is gvas");
         check(!game->files[0].optional, "main file required");
         check(game->files[1].optional, "settings file optional");
         check_text(game->files[1].marker, "/Script/SB.SBGameOptionSaveData", "settings marker");
+        check(game->files[1].converter == PROFILE_CONVERTER_GVAS, "settings converter is gvas");
     }
     check(profiles_find_by_ns2(&set, "0400341027e14000") != NULL, "find by ns2 title");
     check(profiles_find_by_ps5(&set, "PPSA99999") == NULL, "unknown title");
+
+    /* The converter word in a profile is data, so it has to survive both ways. */
+    check(profile_converter_from_name("gvas") == PROFILE_CONVERTER_GVAS, "parse gvas");
+    check(profile_converter_from_name("JSON") == PROFILE_CONVERTER_JSON, "parse JSON");
+    check(profile_converter_from_name("raw") == PROFILE_CONVERTER_RAW, "parse raw");
+    check(profile_converter_from_name("") == PROFILE_CONVERTER_AUTO, "absent means auto");
+    check(profile_converter_from_name("hologram") == PROFILE_CONVERTER_AUTO,
+          "unknown converter falls back to auto");
+    check_text(profile_converter_name(PROFILE_CONVERTER_JSON), "json", "name of json");
+    check_text(profile_converter_name(PROFILE_CONVERTER_AUTO), "auto", "name of auto");
+
+    /* A hand-written profile that uses every new key at once. */
+    static const char custom[] =
+        "{\"schema\":2,\"games\":[{\"id\":\"slots\",\"ps5_title\":\"PPSA00001\","
+        "\"ns2_title\":\"0400000000000001\",\"files\":["
+        "{\"ps5_save\":\"S{slot}\",\"ps5_file\":\"data{slot}.bin\","
+        "\"ns2_file\":\"data{slot}.bin\",\"converter\":\"raw\"},"
+        "{\"ps5_save\":\"Setting\",\"ps5_file\":\"s.json\",\"ns2_file\":\"s.json\","
+        "\"converter\":\"json\",\"optional\":true}]}]}";
+    const char *custom_path = "build-test-custom.json";
+    check(util_write_file(custom_path, custom, sizeof(custom) - 1) == 0, "write custom profile");
+    ProfileSet custom_set;
+    profiles_load(&custom_set, custom_path);
+    check(custom_set.from_file, "custom profile loaded");
+    check(custom_set.count == 1 && custom_set.games[0].file_count == 2, "custom file count");
+    if (custom_set.count == 1 && custom_set.games[0].file_count == 2) {
+        check(custom_set.games[0].files[0].converter == PROFILE_CONVERTER_RAW, "raw parsed");
+        check(pattern_has_placeholder(custom_set.games[0].files[0].ps5_file), "placeholder kept");
+        check(custom_set.games[0].files[1].converter == PROFILE_CONVERTER_JSON, "json parsed");
+        check(custom_set.games[0].files[1].optional, "optional parsed");
+    }
+    remove(custom_path);
 
     const char *path = "build-test-profiles.json";
     remove(path);
@@ -255,6 +352,7 @@ int main(int argc, char **argv)
 {
     test_util();
     test_json();
+    test_pattern();
     test_profile();
     test_gvas(argc > 1 ? argv[1] : "",
               argc > 2 ? argv[2] : "",

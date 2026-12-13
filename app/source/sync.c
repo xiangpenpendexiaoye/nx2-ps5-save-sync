@@ -1,4 +1,4 @@
-﻿#include "sync.h"
+#include "sync.h"
 
 #include <dirent.h>
 #include <math.h>
@@ -11,6 +11,7 @@
 #include "gvas.h"
 #include "jsonsave.h"
 #include "nxsave.h"
+#include "pattern.h"
 #include "util.h"
 
 #define NX_DEVICE "nxsave"
@@ -22,6 +23,7 @@ typedef struct {
     char ps5_file[96];
     char ns2_file[96];
     char marker[48];
+    ProfileConverter converter;
     bool optional;
 } FileMap;
 
@@ -36,21 +38,236 @@ static void set_error(char *error, size_t error_size, const char *text)
         snprintf(error, error_size, "%s", text);
 }
 
+/* Defined further down with the rest of the file layer; the mapping code above
+ * needs them first. */
+static int nx_collect_files(char names[][96], int max);
+static int nx_header_from_sibling(const char *skip_file, const char *marker, uint8_t **header,
+                                 size_t *header_size, char *error, size_t error_size);
+
 /* --------------------------------------------------------------- mapping */
 
-static void mapping_from_profile(const GameProfile *profile, Mapping *mapping)
+static void mapping_add(Mapping *mapping, const FileMap *map)
+{
+    if (mapping->count >= SYNC_MAX_FILES)
+        return;
+    mapping->items[mapping->count++] = *map;
+}
+
+static bool rule_has_placeholder(const ProfileFile *file)
+{
+    return pattern_has_placeholder(file->ps5_save) ||
+           pattern_has_placeholder(file->ps5_file) ||
+           pattern_has_placeholder(file->ns2_file);
+}
+
+/* Expands one rule whose names carry placeholders: every real (PS5 file, Switch 2
+ * file) pair that matches the two patterns becomes one mapping entry, so a game
+ * with nine slots needs one rule instead of nine. */
+static int expand_rule(const SyncRequest *request, const Ps5SaveList *saves,
+                       const ProfileFile *file, Mapping *mapping)
+{
+    static char ns2_names[64][96];
+    static Ps5FileList ps5_files;
+
+    const int ns2_count = nx_collect_files(ns2_names, 64);
+    /* A busy console reports hundreds of saves of one title; mounting each of
+     * them to read its file list would take minutes, so the expansion is capped
+     * and says so instead of stalling. */
+    const int mount_limit = 8;
+    int mounts = 0;
+    int added = 0;
+
+    for (int s = 0; s < saves->count && mapping->count < SYNC_MAX_FILES; ++s) {
+        const Ps5Save *save = &saves->items[s];
+        if (strcmp(save->title_id, request->target.ps5_title) != 0)
+            continue;
+        if (save->backup || save->usb)
+            continue;
+
+        PatternBind save_bind;
+        memset(&save_bind, 0, sizeof(save_bind));
+        if (pattern_has_placeholder(file->ps5_save)) {
+            if (!pattern_match_contains(file->ps5_save, save->save_name, &save_bind))
+                continue;
+        } else if (!util_contains(save->save_name, file->ps5_save)) {
+            continue;
+        }
+
+        if (mounts >= mount_limit) {
+            app_log("rule %s: more than %d matching PS5 saves, the rest are ignored",
+                    file->ps5_save, mount_limit);
+            break;
+        }
+        if (ps5_mount(request->server, save->index, NULL, 0) != 0)
+            continue;
+        ++mounts;
+        bool listed = ps5_list_files(request->server, &ps5_files, NULL, 0) == 0;
+        ps5_unmount(request->server, NULL, 0);
+        if (!listed)
+            continue;
+
+        for (int f = 0; f < ps5_files.count && mapping->count < SYNC_MAX_FILES; ++f) {
+            if (ps5_files.items[f].directory)
+                continue;
+            PatternBind file_bind = save_bind;
+            if (pattern_has_placeholder(file->ps5_file)) {
+                if (!pattern_match(file->ps5_file, ps5_files.items[f].name, &file_bind))
+                    continue;
+            } else if (strcmp(ps5_files.items[f].name, file->ps5_file) != 0) {
+                continue;
+            }
+
+            for (int n = 0; n < ns2_count; ++n) {
+                PatternBind bind = file_bind;
+                if (pattern_has_placeholder(file->ns2_file)) {
+                    if (!pattern_match(file->ns2_file, ns2_names[n], &bind))
+                        continue;
+                } else if (strcmp(ns2_names[n], file->ns2_file) != 0) {
+                    continue;
+                }
+
+                FileMap map;
+                memset(&map, 0, sizeof(map));
+                /* Keep the save folder as a searchable fragment (with its slots
+                 * filled in) so the later lookups find this very save again. */
+                if (pattern_expand(file->ps5_save, &bind, map.ps5_save,
+                                   sizeof(map.ps5_save)) != 0)
+                    snprintf(map.ps5_save, sizeof(map.ps5_save), "%s", save->save_name);
+                snprintf(map.ps5_file, sizeof(map.ps5_file), "%s", ps5_files.items[f].name);
+                snprintf(map.ns2_file, sizeof(map.ns2_file), "%s", ns2_names[n]);
+                snprintf(map.marker, sizeof(map.marker), "%s", file->marker);
+                map.converter = file->converter;
+                map.optional = file->optional;
+                mapping_add(mapping, &map);
+                ++added;
+                break; /* one Switch 2 file per PS5 file */
+            }
+        }
+    }
+
+    if (added > 0)
+        app_log("rule %s -> %s: %d file(s)", file->ps5_file, file->ns2_file, added);
+    else if (!file->optional)
+        app_log("rule %s -> %s matched nothing in these saves", file->ps5_file, file->ns2_file);
+    return added;
+}
+
+static int mapping_from_profile(const SyncRequest *request, const Ps5SaveList *saves,
+                                const GameProfile *profile, Mapping *mapping)
 {
     mapping->count = 0;
     for (int i = 0; i < profile->file_count && mapping->count < SYNC_MAX_FILES; ++i) {
         const ProfileFile *file = &profile->files[i];
-        FileMap *map = &mapping->items[mapping->count++];
-        snprintf(map->ps5_save, sizeof(map->ps5_save), "%s", file->ps5_save);
-        snprintf(map->ps5_file, sizeof(map->ps5_file), "%s", file->ps5_file);
-        snprintf(map->ns2_file, sizeof(map->ns2_file), "%s", file->ns2_file);
-        snprintf(map->marker, sizeof(map->marker), "%s", file->marker);
-        map->optional = file->optional;
+        if (rule_has_placeholder(file)) {
+            expand_rule(request, saves, file, mapping);
+            continue;
+        }
+        FileMap map;
+        memset(&map, 0, sizeof(map));
+        snprintf(map.ps5_save, sizeof(map.ps5_save), "%s", file->ps5_save);
+        snprintf(map.ps5_file, sizeof(map.ps5_file), "%s", file->ps5_file);
+        snprintf(map.ns2_file, sizeof(map.ns2_file), "%s", file->ns2_file);
+        snprintf(map.marker, sizeof(map.marker), "%s", file->marker);
+        map.converter = file->converter;
+        map.optional = file->optional;
+        app_log("rule %s -> %s (%s)", file->ps5_file, file->ns2_file,
+                profile_converter_name(file->converter));
+        if (file->converter == PROFILE_CONVERTER_GVAS && !file->marker[0])
+            app_log("  warning: a gvas rule needs a marker");
+        mapping_add(mapping, &map);
     }
+    return mapping->count > 0 ? 0 : -1;
 }
+
+/* ---------------------------------------------------------- conversions */
+
+static uint8_t *copy_bytes(const uint8_t *data, size_t size, size_t *out_size, char *error,
+                           size_t error_size)
+{
+    uint8_t *out = malloc(size ? size : 1);
+    if (!out) {
+        set_error(error, error_size, "out of memory");
+        return NULL;
+    }
+    if (size)
+        memcpy(out, data, size);
+    *out_size = size;
+    return out;
+}
+
+/* Which conversion this pair actually needs. An explicit `converter` wins; `auto`
+ * is derived from the data the way earlier versions did it. */
+static ProfileConverter resolve_converter(const FileMap *map, const uint8_t *source,
+                                          size_t source_size, const uint8_t *target,
+                                          size_t target_size)
+{
+    if (map->converter != PROFILE_CONVERTER_AUTO)
+        return map->converter;
+    if (map->marker[0])
+        return PROFILE_CONVERTER_GVAS;
+    if (target && target_size > 0 && jsonsave_looks_like_json(source, source_size) &&
+        jsonsave_looks_like_json(target, target_size))
+        return PROFILE_CONVERTER_JSON;
+    return PROFILE_CONVERTER_RAW;
+}
+
+/* Splice the PS5 payload onto the platform header of the Switch 2 file, or onto a
+ * sibling GVAS header when this file does not exist on the Switch 2 yet. */
+static int gvas_pull(const FileMap *map, const uint8_t *ps5_data, size_t ps5_size,
+                     const uint8_t *existing, size_t existing_size, uint8_t **output,
+                     size_t *output_size, GvasReport *report, char *error, size_t error_size)
+{
+    char gvas_error[GVAS_ERR_LEN] = {0};
+
+    if (!map->marker[0]) {
+        set_error(error, error_size,
+                  "this rule asks for a GVAS splice but sets no marker");
+        return -1;
+    }
+    if (existing && existing_size > 0)
+        return gvas_convert(ps5_data, ps5_size, existing, existing_size, map->marker, output,
+                            output_size, report, error, error_size);
+
+    uint8_t *header = NULL;
+    size_t header_size = 0;
+    bool have_header = nx_header_from_sibling(map->ns2_file, map->marker, &header, &header_size,
+                                              gvas_error, sizeof(gvas_error)) == 0;
+    if (!have_header) {
+        /* No Switch 2 platform header anywhere: write the PS5 file as it is and
+         * say so. Refusing here would block the very first sync of a game that
+         * has never saved on this console. */
+        app_log("  warning: %s", gvas_error);
+        app_log("  writing the PS5 file unchanged, the game may still accept it");
+        *output = copy_bytes(ps5_data, ps5_size, output_size, error, error_size);
+        if (!*output)
+            return -1;
+        memset(report, 0, sizeof(*report));
+        report->output_size = *output_size;
+        return 0;
+    }
+
+    size_t ps5_marker = 0;
+    if (!gvas_find_marker(ps5_data, ps5_size, map->marker, &ps5_marker) || ps5_marker < 4) {
+        set_error(error, error_size, "marker missing from the PS5 save");
+        free(header);
+        return -1;
+    }
+    size_t payload_offset = ps5_marker - 4;
+    *output_size = header_size + (ps5_size - payload_offset);
+    *output = malloc(*output_size ? *output_size : 1);
+    if (!*output) {
+        free(header);
+        set_error(error, error_size, "out of memory");
+        return -1;
+    }
+    memcpy(*output, header, header_size);
+    memcpy(*output + header_size, ps5_data + payload_offset, ps5_size - payload_offset);
+    memset(report, 0, sizeof(*report));
+    report->output_size = *output_size;
+    free(header);
+    return 0;
+}
+
 
 /* ------------------------------------------------------------- file sinks */
 
@@ -563,6 +780,7 @@ static int mapping_detect(const SyncRequest *request, const Ps5SaveList *saves,
                 if (strcmp(ps5_files[p].marker, ns2_files[n].marker) != 0)
                     continue;
                 FileMap *map = &mapping->items[mapping->count++];
+                memset(map, 0, sizeof(*map));
                 snprintf(map->ps5_save, sizeof(map->ps5_save), "%s", order[s]);
                 snprintf(map->ps5_file, sizeof(map->ps5_file), "%s", ps5_files[p].file);
                 snprintf(map->ns2_file, sizeof(map->ns2_file), "%s", ns2_files[n].file);
@@ -575,6 +793,7 @@ static int mapping_detect(const SyncRequest *request, const Ps5SaveList *saves,
                 /* No Switch 2 file to compare with: keep the PS5 file name and
                  * let the caller try. */
                 FileMap *map = &mapping->items[mapping->count++];
+                memset(map, 0, sizeof(*map));
                 snprintf(map->ps5_save, sizeof(map->ps5_save), "%s", order[s]);
                 snprintf(map->ps5_file, sizeof(map->ps5_file), "%s", ps5_files[p].file);
                 snprintf(map->ns2_file, sizeof(map->ns2_file), "%s", ps5_files[p].file);
@@ -675,6 +894,7 @@ static int mapping_detect(const SyncRequest *request, const Ps5SaveList *saves,
             if (best < 0)
                 continue;
             FileMap *map = &mapping->items[mapping->count++];
+            memset(map, 0, sizeof(*map));
             snprintf(map->ps5_save, sizeof(map->ps5_save), "%s", order[candidates[best].slot]);
             snprintf(map->ps5_file, sizeof(map->ps5_file), "%s", candidates[best].name);
             snprintf(map->ns2_file, sizeof(map->ns2_file), "%s", ns2_names[n]);
@@ -689,6 +909,7 @@ static int mapping_detect(const SyncRequest *request, const Ps5SaveList *saves,
              * single JSON profile called ue4savegame.dpx.sav on the PS5 and
              * ProfileData on the Switch 2): pair them as they are. */
             FileMap *map = &mapping->items[mapping->count++];
+            memset(map, 0, sizeof(*map));
             snprintf(map->ps5_save, sizeof(map->ps5_save), "%s", order[candidates[0].slot]);
             snprintf(map->ps5_file, sizeof(map->ps5_file), "%s", candidates[0].name);
             snprintf(map->ns2_file, sizeof(map->ns2_file), "%s", ns2_names[0]);
@@ -785,16 +1006,20 @@ static int pull_file(const SyncRequest *request, const Ps5SaveList *saves,
         existing = nx_read_file(map->ns2_file, &existing_size);
 
     GvasReport report;
+    memset(&report, 0, sizeof(report));
     uint8_t *output = NULL;
     size_t output_size = 0;
     char gvas_error[GVAS_ERR_LEN] = {0};
-    int converted;
 
-    if (map->marker[0] == '\0') {
-        /* No convertible class (non-UE4 game). Both heads go to the log, and when
-         * both sides are JSON documents their fields are merged instead of
-         * replacing the file: the two consoles store different field sets, so a
-         * plain copy throws data away. */
+    const ProfileConverter converter = resolve_converter(map, ps5_data, ps5_size, existing,
+                                                         existing_size);
+    app_log("  converter: %s", profile_converter_name(converter));
+    int converted = -1;
+
+    if (converter == PROFILE_CONVERTER_JSON) {
+        /* The two consoles store different field sets, so the target document is
+         * the base and the source's fields are merged in: a plain copy throws the
+         * Switch 2 side away. */
         char ps5_head[96] = {0};
         char ns2_head[96] = {0};
         format_head(ps5_data, ps5_size, ps5_head, sizeof(ps5_head));
@@ -803,93 +1028,52 @@ static int pull_file(const SyncRequest *request, const Ps5SaveList *saves,
         app_log("  PS5 %s [%s]", map->ps5_file, ps5_head);
         app_log("  NS2 %s [%s]", map->ns2_file, ns2_head[0] ? ns2_head : "new file");
 
-        if (existing && existing_size > 0 &&
-            jsonsave_looks_like_json(existing, existing_size) &&
-            jsonsave_looks_like_json(ps5_data, ps5_size)) {
-            output = jsonsave_merge(existing, existing_size, ps5_data, ps5_size,
-                                    &output_size, gvas_error, sizeof(gvas_error));
-            if (!output) {
+        if (!existing || existing_size == 0) {
+            if (map->optional) {
+                /* An options save that has never been written on this console is
+                 * not an error: there is nothing to merge into. */
+                app_log("skip %s: not present here", map->ns2_file);
                 free(existing);
                 free(ps5_data);
-                set_error(error, error_size, gvas_error);
-                return -1;
+                ++result->files_skipped;
+                return 0;
             }
-            memset(&report, 0, sizeof(report));
-            app_log("  merged JSON fields (%zu -> %zu bytes)", existing_size, output_size);
-            converted = 0;
+            set_error(error, error_size,
+                      "this rule merges JSON, but the Switch 2 file does not exist yet");
+        } else if (!jsonsave_looks_like_json(ps5_data, ps5_size)) {
+            set_error(error, error_size, "this rule merges JSON, but the PS5 file is not JSON");
         } else {
-            output = malloc(ps5_size ? ps5_size : 1);
+            output = jsonsave_merge(existing, existing_size, ps5_data, ps5_size, &output_size,
+                                    gvas_error, sizeof(gvas_error));
             if (!output) {
-                free(existing);
-                free(ps5_data);
-                set_error(error, error_size, "out of memory");
-                return -1;
+                set_error(error, error_size, gvas_error);
+            } else {
+                app_log("  merged JSON fields (%zu -> %zu bytes)", existing_size, output_size);
+                converted = 0;
             }
-            memcpy(output, ps5_data, ps5_size);
-            output_size = ps5_size;
-            memset(&report, 0, sizeof(report));
-            app_log("  byte copy, no conversion");
-            converted = 0;
         }
         free(existing);
         existing = NULL;
-    } else if (existing && existing_size > 0) {
-        converted = gvas_convert(ps5_data, ps5_size, existing, existing_size, map->marker,
-                                 &output, &output_size, &report, gvas_error, sizeof(gvas_error));
+    } else if (converter == PROFILE_CONVERTER_RAW) {
+        char ps5_head[96] = {0};
+        format_head(ps5_data, ps5_size, ps5_head, sizeof(ps5_head));
+        app_log("  PS5 %s [%s]", map->ps5_file, ps5_head);
+        app_log("  byte copy, no conversion");
         free(existing);
+        existing = NULL;
+        output = copy_bytes(ps5_data, ps5_size, &output_size, error, error_size);
+        if (output)
+            converted = 0;
     } else {
-        uint8_t *header = NULL;
-        size_t header_size = 0;
-        bool have_header = nx_header_from_sibling(map->ns2_file, map->marker, &header,
-                                                  &header_size, gvas_error,
-                                                  sizeof(gvas_error)) == 0;
-        if (have_header) {
-            size_t ps5_marker = 0;
-            if (!gvas_find_marker(ps5_data, ps5_size, map->marker, &ps5_marker) ||
-                ps5_marker < 4) {
-                set_error(error, error_size, "marker missing from the PS5 save");
-                free(header);
-                free(ps5_data);
-                return -1;
-            }
-            size_t payload_offset = ps5_marker - 4;
-            output_size = header_size + (ps5_size - payload_offset);
-            output = malloc(output_size ? output_size : 1);
-            if (!output) {
-                free(header);
-                free(ps5_data);
-                set_error(error, error_size, "out of memory");
-                return -1;
-            }
-            memcpy(output, header, header_size);
-            memcpy(output + header_size, ps5_data + payload_offset, ps5_size - payload_offset);
-            memset(&report, 0, sizeof(report));
-            report.output_size = output_size;
-            free(header);
-            converted = 0;
-        } else {
-            /* No Switch 2 platform header anywhere: write the PS5 file as it is
-             * and say so. Refusing here would block the very first sync of a
-             * game that has never saved on this console. */
-            app_log("  warning: %s", gvas_error);
-            app_log("  writing the PS5 file unchanged, the game may still accept it");
-            output = malloc(ps5_size ? ps5_size : 1);
-            if (!output) {
-                free(ps5_data);
-                set_error(error, error_size, "out of memory");
-                return -1;
-            }
-            memcpy(output, ps5_data, ps5_size);
-            output_size = ps5_size;
-            memset(&report, 0, sizeof(report));
-            report.output_size = output_size;
-            converted = 0;
-        }
+        converted = gvas_pull(map, ps5_data, ps5_size, existing, existing_size, &output,
+                              &output_size, &report, error, error_size);
+        free(existing);
+        existing = NULL;
     }
     free(ps5_data);
 
     if (converted != 0) {
-        set_error(error, error_size, gvas_error);
+        free(output);
         return -1;
     }
 
@@ -949,48 +1133,52 @@ static int push_file(const SyncRequest *request, const Ps5SaveList *saves,
     }
 
     GvasReport report;
+    memset(&report, 0, sizeof(report));
     uint8_t *output = NULL;
     size_t output_size = 0;
     char gvas_error[GVAS_ERR_LEN] = {0};
-    int converted;
-    if (map->marker[0] == '\0') {
-        /* No convertible class (non-UE4 game). When both are JSON documents the
-         * fields are merged into the PS5 document, so its account UID survives. */
-        if (jsonsave_looks_like_json(ps5_data, ps5_size) &&
-            jsonsave_looks_like_json(ns2_data, ns2_size)) {
+
+    const ProfileConverter converter = resolve_converter(map, ns2_data, ns2_size, ps5_data,
+                                                         ps5_size);
+    app_log("  converter: %s", profile_converter_name(converter));
+    int converted = -1;
+
+    if (converter == PROFILE_CONVERTER_JSON) {
+        /* Merged into the PS5 document, so its account UID and its own fields
+         * survive the transfer. */
+        if (!jsonsave_looks_like_json(ps5_data, ps5_size) ||
+            !jsonsave_looks_like_json(ns2_data, ns2_size)) {
+            set_error(error, error_size, "this rule merges JSON, but one side is not JSON");
+        } else {
             output = jsonsave_merge(ps5_data, ps5_size, ns2_data, ns2_size, &output_size,
                                     gvas_error, sizeof(gvas_error));
             if (!output) {
-                free(ps5_data);
-                free(ns2_data);
                 set_error(error, error_size, gvas_error);
-                return -1;
+            } else {
+                app_log("  merged JSON fields (%zu -> %zu bytes)", ps5_size, output_size);
+                converted = 0;
             }
-            memset(&report, 0, sizeof(report));
-            app_log("  merged JSON fields (%zu -> %zu bytes)", ps5_size, output_size);
-            converted = 0;
-        } else {
-            output = malloc(ns2_size ? ns2_size : 1);
-            if (!output) {
-                free(ps5_data);
-                free(ns2_data);
-                set_error(error, error_size, "out of memory");
-                return -1;
-            }
-            memcpy(output, ns2_data, ns2_size);
-            output_size = ns2_size;
-            memset(&report, 0, sizeof(report));
-            app_log("  byte copy, no conversion");
-            converted = 0;
         }
+    } else if (converter == PROFILE_CONVERTER_RAW) {
+        app_log("  byte copy, no conversion");
+        output = copy_bytes(ns2_data, ns2_size, &output_size, error, error_size);
+        if (output)
+            converted = 0;
     } else {
-        converted = gvas_convert(ns2_data, ns2_size, ps5_data, ps5_size, map->marker,
-                                 &output, &output_size, &report, gvas_error, sizeof(gvas_error));
+        if (!map->marker[0]) {
+            set_error(error, error_size, "this rule asks for a GVAS splice but sets no marker");
+        } else {
+            converted = gvas_convert(ns2_data, ns2_size, ps5_data, ps5_size, map->marker,
+                                     &output, &output_size, &report, gvas_error,
+                                     sizeof(gvas_error));
+            if (converted != 0)
+                set_error(error, error_size, gvas_error);
+        }
     }
     free(ps5_data);
     free(ns2_data);
     if (converted != 0) {
-        set_error(error, error_size, gvas_error);
+        free(output);
         return -1;
     }
 
@@ -1314,6 +1502,10 @@ static uint64_t estimate_payload(const SyncRequest *request, const Ps5SaveList *
         return fallback;
 
     const ProfileFile *file = &request->target.profile->files[0];
+    /* A rule with placeholders names no single file, so it cannot be measured
+     * before the sync runs; the fallback is the safe answer. */
+    if (rule_has_placeholder(file))
+        return fallback;
     int save_index = ps5_find_save(saves, request->target.ps5_title, file->ps5_save);
     if (save_index < 0)
         return fallback;
@@ -1419,10 +1611,16 @@ int sync_run(const SyncRequest *request, SyncResult *result, char *error, size_t
         }
     }
 
-    Mapping mapping;
+    static Mapping mapping;
     if (request->target.profile) {
-        mapping_from_profile(request->target.profile, &mapping);
-        app_log("using the built-in profile mapping (%d file(s))", mapping.count);
+        if (mapping_from_profile(request, &saves, request->target.profile, &mapping) != 0) {
+            set_error(error, error_size,
+                      "no file of this profile matched the two saves (check its file rules)");
+            nx_unmount(NX_DEVICE, false, NULL, 0);
+            return -1;
+        }
+        app_log("using the profile of %s (%d file(s))",
+                profile_name(request->target.profile, false), mapping.count);
     } else if (mapping_detect(request, &saves, &mapping, error, error_size) != 0) {
         nx_unmount(NX_DEVICE, false, NULL, 0);
         return -1;

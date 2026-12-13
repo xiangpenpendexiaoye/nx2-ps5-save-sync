@@ -65,6 +65,17 @@ TRANSLATIONS = {
         "这个游戏在 Switch 2 上用的是加密的 DSSS(RE Engine) 存档，无法把 PS5 文件写进去，未写入任何内容",
     "uploaded, but the PS5 refused to unmount": "已上传，但 PS5 拒绝卸载存档",
     "no matching save class found between these two games": "这两个游戏的存档没有可匹配的类",
+    # sync.c: profile converter rules
+    "no file of this profile matched the two saves (check its file rules)":
+        "这个档案里没有任何文件规则与两个存档匹配（请检查文件规则和占位符）",
+    "this rule asks for a GVAS splice but sets no marker":
+        "这条规则要按 GVAS 拼接，但没有填写类名标记（marker）",
+    "this rule merges JSON, but the Switch 2 file does not exist yet":
+        "这条规则按 JSON 合并，但 Switch 2 上还没有这个文件（先让游戏在 Switch 2 上存一次档）",
+    "this rule merges JSON, but the PS5 file is not JSON":
+        "这条规则按 JSON 合并，但 PS5 的文件不是 JSON 文档",
+    "this rule merges JSON, but one side is not JSON":
+        "这条规则按 JSON 合并，但有一边不是 JSON 文档",
 }
 
 CALL = re.compile(r"set_error\s*\(", re.S)

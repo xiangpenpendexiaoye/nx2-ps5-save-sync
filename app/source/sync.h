@@ -22,7 +22,9 @@
 #include "profile.h"
 #include "ps5.h"
 
-#define SYNC_MAX_FILES 6
+/* Six verified files, and enough room for the slot-expanded rules of one game
+ * (a profile rule with `{slot}` produces one entry per real slot pair). */
+#define SYNC_MAX_FILES 16
 
 typedef struct {
     char ns2_title[17];
