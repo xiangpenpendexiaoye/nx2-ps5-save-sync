@@ -259,7 +259,7 @@ static void test_profile(void)
     printf("profile\n");
     ProfileSet set;
     profiles_load(&set, NULL);
-    check(set.count == 2, "built-in profile count");
+    check(set.count == 3, "built-in profile count");
     check(!set.from_file, "built-in marked as such");
 
     const GameProfile *game = profiles_find_by_ps5(&set, "PPSA13198");
@@ -307,6 +307,30 @@ static void test_profile(void)
               "expanded ps5 save name is searchable again");
     }
 
+    /* The Adventures of Elliot: PS5 keeps "ue4savegame.dpx.sav" in sdimg_<slot>,
+     * the Switch 2 names the file after the slot. */
+    const GameProfile *elliot = profiles_find_by_ps5(&set, "PPSA32310");
+    check(elliot != NULL, "elliot profile present");
+    if (elliot) {
+        check_text(elliot->ns2_title, "0400B6302227E000", "elliot ns2 title");
+        check(elliot->file_count == 1, "elliot has one rule");
+        check(elliot->files[0].converter == PROFILE_CONVERTER_RAW, "elliot is a raw copy");
+        check_text(elliot->files[0].ps5_save, "sdimg_{slot}", "elliot ps5 save pattern");
+        check_text(elliot->files[0].ps5_file, "ue4savegame.dpx.sav", "elliot ps5 file name");
+        check_text(elliot->files[0].ns2_file, "{slot}", "elliot ns2 pattern");
+        check(!elliot->files[0].optional, "elliot rule is not optional");
+
+        PatternBind bind;
+        memset(&bind, 0, sizeof(bind));
+        check(pattern_match_contains("sdimg_{slot}", "sdimg_Game0", &bind), "slot binds");
+        check(bind.count == 1 && strcmp(bind.values[0], "Game0") == 0, "slot = Game0");
+        check(pattern_match("ue4savegame.dpx.sav", "ue4savegame.dpx.sav", &bind),
+              "ps5 file name matches literally");
+        check(pattern_match("{slot}", "Game0", &bind), "ns2 file matches its slot");
+        PatternBind other = bind;
+        check(!pattern_match("{slot}", "Game1", &other), "a different slot is rejected");
+    }
+
     /* The converter word in a profile is data, so it has to survive both ways. */
     check(profile_converter_from_name("gvas") == PROFILE_CONVERTER_GVAS, "parse gvas");
     check(profile_converter_from_name("JSON") == PROFILE_CONVERTER_JSON, "parse JSON");
@@ -330,8 +354,13 @@ static void test_profile(void)
     ProfileSet custom_set;
     profiles_load(&custom_set, custom_path);
     check(custom_set.from_file, "custom profile loaded");
-    check(custom_set.count == 1 && custom_set.games[0].file_count == 2, "custom file count");
-    if (custom_set.count == 1 && custom_set.games[0].file_count == 2) {
+    /* The user's own entries come first, the built-in ones are appended so a new
+     * release can ship a game without editing this file. */
+    check(custom_set.count == 4 && custom_set.games[0].file_count == 2,
+          "custom file count plus built-ins");
+    check(profiles_find_by_ps5(&custom_set, "PPSA00001") != NULL, "custom entry kept");
+    check(profiles_find_by_ps5(&custom_set, "PPSA13198") != NULL, "built-ins appended");
+    if (custom_set.count == 4) {
         check(custom_set.games[0].files[0].converter == PROFILE_CONVERTER_RAW, "raw parsed");
         check(pattern_has_placeholder(custom_set.games[0].files[0].ps5_file), "placeholder kept");
         check(custom_set.games[0].files[1].converter == PROFILE_CONVERTER_JSON, "json parsed");
@@ -345,8 +374,8 @@ static void test_profile(void)
     ProfileSet loaded;
     profiles_load(&loaded, path);
     check(loaded.from_file, "profiles read back from file");
-    check(loaded.count == 2, "round-trip count");
-    if (loaded.count == 2)
+    check(loaded.count == 3, "round-trip count");
+    if (loaded.count == 3)
         check_text(loaded.games[0].name_zh, "剑星", "round-trip chinese name");
     remove(path);
 }

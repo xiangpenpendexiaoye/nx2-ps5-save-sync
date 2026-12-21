@@ -326,12 +326,21 @@ python3 tools/mock_ps5.py --root ./mock-saves --port 8082 \
 |---|---|---|---|---|
 | 剑星 / Stellar Blade | `PPSA13198` | `0400341027e14000` | `gvas` | ✅ 双向真机验证 |
 | 杀手 暗杀世界 / HITMAN World of Assassination | `PPSA16388` | `04006CC0223D2000` | `raw` | ✅ 真机验证 |
+| 冒险家艾略特的千年奇谭 / The Adventures of Elliot | `PPSA32310` | `0400B6302227E000` | `raw` | ⚠️ 待真机验证 |
 
 HITMAN 两边格式同构（`index.save` 头 + zlib 的 `data.save`，Glacier 引擎），按 `raw` 原样成对复制；
 每个存档在 NS2 侧是一个子目录（`SystemData/`、`LocalProfile/`、`QuickSave0/`），
 用一条占位符规则 `sdimg_{save}` / `{save}/{file}` 就能覆盖全部六个文件。
 
-### 9.3 新增步骤
+艾略特是游戏自研的 `SaveDataVer` 容器（不是 GVAS）：PS5 侧文件名都是 UE 默认的
+`ue4savegame.dpx.sav`，NS2 侧叫 `Game0` / `Game1` / `System`，两边容器结构一致，
+一条占位符规则 `sdimg_{slot}` / `{slot}` 覆盖三个槽（取证见
+[`docs/elliot-millennium-tales-check.md`](docs/elliot-millennium-tales-check.md)）。
+
+> 版本升级后**内置档案会自动补进**已有的 `profiles.json`（缺哪个补哪个，按 PS5 Title ID 判断），
+> 所以装了新 NRO 就能直接选到新加的游戏，不用手工改档案文件。
+
+### 9.4 新增步骤
 
 ① 用 Garlic 网页版导出该游戏存档，看 `save_name` 与文件列表；
 ② 用 JKSV 或本程序备份 NS2 侧存档，看文件名；

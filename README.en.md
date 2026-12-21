@@ -367,11 +367,24 @@ sides**, so a single rule covers every slot:
 |---|---|---|---|---|
 | Stellar Blade | `PPSA13198` | `0400341027e14000` | `gvas` | ✅ verified both directions on hardware |
 | HITMAN World of Assassination | `PPSA16388` | `04006CC0223D2000` | `raw` | ✅ verified on hardware |
+| The Adventures of Elliot: The Millennium Tales | `PPSA32310` | `0400B6302227E000` | `raw` | ⚠️ not verified on hardware yet |
 
 Both HITMAN sides use the same container (`index.save` header + zlib `data.save`, Glacier
 engine), so the rule copies the pairs as they are. On the NS2 each save is a folder
 (`SystemData/`, `LocalProfile/`, `QuickSave0/`), which one placeholder rule
 (`sdimg_{save}` / `{save}/{file}`) covers for all six files.
+
+Elliot uses the game's own `SaveDataVer` container (not GVAS): on the PS5 every file is
+the UE default `ue4savegame.dpx.sav`, on the NS2 the slots are `Game0` / `Game1` /
+`System`, and both sides share the same layout. One placeholder rule `sdimg_{slot}` /
+`{slot}` covers the three slots (see
+[`docs/elliot-millennium-tales-check.md`](docs/elliot-millennium-tales-check.md)).
+
+> Built-in entries are **merged into an existing `profiles.json`** on load (whatever is
+> missing gets appended, matched by PS5 title id), so installing a new NRO makes a newly
+> added game selectable without editing the file.
+
+### 9.4 Adding a game
 
 To add a game: ① export the save with the Garlic web UI to see `save_name` and the file
 list; ② back up the NS2 save with JKSV or this app to see its file names; ③ decide the

@@ -13,7 +13,12 @@
  *
  * HITMAN keeps one folder per save type on both consoles (PS5 "sdimg_SystemData"
  * holds index.save + data.save, Switch 2 keeps "SystemData/index.save"), so one
- * rule with placeholders pairs every folder and every file. */
+ * rule with placeholders pairs every folder and every file.
+ *
+ * The Adventures of Elliot stores its own "SaveDataVer" container in a file
+ * still called ue4savegame.dpx.sav on the PS5, while the Switch 2 keeps the
+ * slot name as the file name (Game0 / Game1 / System). One placeholder rule
+ * pairs the three slots by their names. */
 static const char DEFAULT_PROFILES[] =
     "{\n"
     "  \"schema\": 2,\n"
@@ -43,6 +48,17 @@ static const char DEFAULT_PROFILES[] =
     "      \"files\": [\n"
     "        {\"ps5_save\": \"sdimg_{save}\", \"ps5_file\": \"{file}\",\n"
     "         \"ns2_file\": \"{save}/{file}\", \"converter\": \"raw\"}\n"
+    "      ]\n"
+    "    },\n"
+    "    {\n"
+    "      \"id\": \"elliot-millennium-tales\",\n"
+    "      \"name_en\": \"The Adventures of Elliot: The Millennium Tales\",\n"
+    "      \"name_zh\": \"冒险家艾略特的千年奇谭\",\n"
+    "      \"ps5_title\": \"PPSA32310\",\n"
+    "      \"ns2_title\": \"0400B6302227E000\",\n"
+    "      \"files\": [\n"
+    "        {\"ps5_save\": \"sdimg_{slot}\", \"ps5_file\": \"ue4savegame.dpx.sav\",\n"
+    "         \"ns2_file\": \"{slot}\", \"converter\": \"raw\"}\n"
     "      ]\n"
     "    }\n"
     "  ]\n"
@@ -132,6 +148,29 @@ static int parse_set(ProfileSet *set, const char *text, size_t length)
     return set->count > 0 ? 0 : -1;
 }
 
+/* Built-in entries the user's profiles.json does not mention are still added: a
+ * release that ships a newly verified game must not require the user to edit
+ * the file (a game the user removed from their own file comes back, which is
+ * the lesser evil compared to a new game silently staying unsupported). */
+static void add_missing_builtins(ProfileSet *set)
+{
+    ProfileSet builtin;
+    memset(&builtin, 0, sizeof(builtin));
+    if (parse_set(&builtin, DEFAULT_PROFILES, sizeof(DEFAULT_PROFILES) - 1) != 0)
+        return;
+    for (int i = 0; i < builtin.count && set->count < PROFILE_MAX_GAMES; ++i) {
+        bool present = false;
+        for (int j = 0; j < set->count; ++j) {
+            if (strcmp(set->games[j].ps5_title, builtin.games[i].ps5_title) == 0) {
+                present = true;
+                break;
+            }
+        }
+        if (!present)
+            set->games[set->count++] = builtin.games[i];
+    }
+}
+
 void profiles_load(ProfileSet *set, const char *path)
 {
     memset(set, 0, sizeof(*set));
@@ -145,6 +184,7 @@ void profiles_load(ProfileSet *set, const char *path)
             free(text);
             if (result == 0) {
                 set->from_file = true;
+                add_missing_builtins(set);
                 return;
             }
         } else {
