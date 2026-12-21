@@ -27,8 +27,7 @@ before every sync**.
 └────────────────────────────┘            └───────────────────────────────┘
 ```
 
-Current version **v0.10.2** (source, not released yet — the latest release is
-[v0.9.1](https://github.com/xiangpenpendexiaoye/nx2-ps5-save-sync/releases/tag/v0.9.1)),
+Current version **v0.10.2** ([download](https://github.com/xiangpenpendexiaoye/nx2-ps5-save-sync/releases/tag/v0.10.2)),
 author **香喷喷的小野野**, licensed under [MIT](LICENSE).
 
 ## 1. Requirements (read before use)
@@ -54,6 +53,7 @@ Tested on a real NS2 + PS5 (Garlic SaveMgr):
 | --- | --- | --- |
 | **Stellar Blade** (PS5 `PPSA13198` ⇄ NS2 `0400341027e14000`) | UE4 / GVAS | ✅ **Both directions work**: PS5 → NS2 pull and NS2 → PS5 push succeed, and the game loads the other side's progress. This is the first verified built-in profile |
 | **HITMAN World of Assassination** (PS5 `PPSA16388` ⇄ NS2 `04006CC0223D2000`) | Glacier (`index.save` header + zlib `data.save`), one folder per save | ✅ **Verified**: both sides use the same container, so a `raw` pair copy is enough; one placeholder rule covers 3 saves × 2 files (see [`docs/hitman-woa-save-check.md`](docs/hitman-woa-save-check.md)) |
+| **The Adventures of Elliot: The Millennium Tales** (PS5 `PPSA32310` ⇄ NS2 `0400B6302227E000`) | the game's own `SaveDataVer` container (not GVAS), compressed payload | ✅ **Verified**: both sides share the same layout, so a `raw` pair copy works; the three PS5 saves are all called `ue4savegame.dpx.sav` while the NS2 names them `Game0`/`Game1`/`System`, and one placeholder rule `sdimg_{slot}` / `{slot}` covers them all (see [`docs/elliot-millennium-tales-check.md`](docs/elliot-millennium-tales-check.md)) |
 | **PRAGMATA** (PS5 `PPSA01556` ⇄ NS2 `0400C76024710000`) | RE Engine / `DSSS` container | ❌ **Cannot be synced because the NS2 side is encrypted**: the NS2 save is an encrypted container (`DSSS` header `flags=0x10`, payload entropy 8.0) while the PS5 save is plaintext in the same container (`flags=0x0`, entropy ≈ 5). Without the game's key a PS5 file cannot be made readable by the NS2; overwriting blindly makes the game discard the file and reset its settings |
 
 The full investigation of PRAGMATA (container structure, entropy, Blowfish clues, why the
@@ -127,7 +127,7 @@ file with the same name and size.
 ### 3.5 Host-side verification
 
 ```
-== unit tests (util / json / gvas / pattern / profile) ==   99 checks, 0 failure(s)  (120 with real GVAS fixtures)
+== unit tests (util / json / gvas / pattern / profile) ==  114 checks, 0 failure(s)  (135 with real GVAS fixtures)
 == protocol tests (Garlic SaveMgr client, stubs) ==        32 checks, 0 failure(s)
 ```
 
@@ -367,7 +367,7 @@ sides**, so a single rule covers every slot:
 |---|---|---|---|---|
 | Stellar Blade | `PPSA13198` | `0400341027e14000` | `gvas` | ✅ verified both directions on hardware |
 | HITMAN World of Assassination | `PPSA16388` | `04006CC0223D2000` | `raw` | ✅ verified on hardware |
-| The Adventures of Elliot: The Millennium Tales | `PPSA32310` | `0400B6302227E000` | `raw` | ⚠️ not verified on hardware yet |
+| The Adventures of Elliot: The Millennium Tales | `PPSA32310` | `0400B6302227E000` | `raw` | ✅ verified on hardware |
 
 Both HITMAN sides use the same container (`index.save` header + zlib `data.save`, Glacier
 engine), so the rule copies the pairs as they are. On the NS2 each save is a folder
